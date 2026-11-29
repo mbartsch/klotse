@@ -2,7 +2,8 @@
 
     python scripts/record_flaky.py REPORT_FILE
 
-REPORT_FILE lists one test per line (written by scripts/run_tests.py only when a test failed twice).
+REPORT_FILE lists one test per line (written by scripts/run_tests.py: tests that failed, or made the test process die, and
+then passed when run again). A test that fails again is a real failure; it fails the check and is never listed here.
 For each test: no issue yet -> open one (label flaky-test); an open issue -> add a comment; a closed issue -> reopen it and
 comment. The run's link and the PR number (PR_NUMBER, when the run is for a pull request) go into the comment.
 Needs the gh CLI with GH_TOKEN; without a report file it does nothing.
@@ -48,7 +49,7 @@ def run_url():
 def note(test):
     pr = os.environ.get("PR_NUMBER", "")
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [f"Failed twice in a test run ({when}).", "", f"Run: {run_url()}"]
+    lines = [f"Failed in a test run, then passed when run again ({when}).", "", f"Run: {run_url()}"]
     if pr:
         lines.append(f"Pull request: #{pr}")
     lines.append("")
@@ -79,11 +80,12 @@ def record(path, say=print):
         tests = [line.strip() for line in handle if line.strip()]
     if not tests:
         return 0
-    gh("label", "create", LABEL, "--force", "--description", "A test that failed twice in one CI run")
+    gh("label", "create", LABEL, "--force", "--description", "A test that failed in a CI run, then passed when run again")
     issues = json.loads(gh("issue", "list", "--label", LABEL, "--state", "all", "--limit", "1000", "--json", "number,title,state"))
     for action, test, number in plan(issues, tests):
         if action == "create":
-            body = note(test) + "\n\nThe test runner (scripts/run_tests.py) found this test flaky. Its cause is not known yet."
+            body = note(test) + ("\n\nThe test runner (scripts/run_tests.py) found this test flaky: it failed, then passed when"
+                                 " run again in a fresh process. Its cause is not known yet.")
             args = ["issue", "create", "--label", LABEL, "--title", title_for(test), "--body", body]
             try:
                 url = gh(*args, "--milestone", MILESTONE)
