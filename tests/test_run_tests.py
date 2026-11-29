@@ -29,29 +29,36 @@ def test_a_process_that_keeps_writing_progress_is_left_alone(tmp_path):
     assert run_tests.run_watched([sys.executable, "-c", script], None, progress, limit=1, poll=0.1) == 0
 
 
-def test_a_test_that_passes_on_retry_is_not_reported(tmp_path, monkeypatch):
+def run_with(tmp_path, monkeypatch, results):
+    """Run scripts/run_tests.run with run_pytest answering RESULTS in order; returns (exit status, report text)."""
     report = tmp_path / "flaky.txt"
-    calls = iter([(1, (["test_one"], ["test_one"], None)), (0, (["test_one"], [], None))])
-
-    def fake_run_pytest(*args, **kwargs):
-        return next(calls)
-
-    monkeypatch.setattr(run_tests, "run_pytest", fake_run_pytest)
+    calls = iter(results)
+    monkeypatch.setattr(run_tests, "run_pytest", lambda *args, **kwargs: next(calls))
     monkeypatch.setenv("FLAKY_REPORT", str(report))
+    status = run_tests.run(["tests/test_example.py"], say=lambda _: None)
+    return status, report.read_text()
 
-    assert run_tests.run(["tests/test_example.py"], say=lambda _: None) == 0
-    assert report.read_text() == ""
+
+def test_a_test_that_passes_on_retry_is_reported_as_flaky(tmp_path, monkeypatch):
+    results = [(1, (["test_one"], ["test_one"], None)), (0, (["test_one"], [], None))]
+    assert run_with(tmp_path, monkeypatch, results) == (0, "test_one\n")
 
 
-def test_a_test_that_fails_on_retry_is_reported(tmp_path, monkeypatch):
-    report = tmp_path / "flaky.txt"
-    calls = iter([(1, (["test_one"], ["test_one"], None)), (1, (["test_one"], ["test_one"], None))])
+def test_a_test_the_process_died_in_that_passes_alone_is_reported_as_flaky(tmp_path, monkeypatch):
+    results = [(139, ([], [], "test_one")), (0, (["test_two"], [], None)), (0, (["test_one"], [], None))]
+    assert run_with(tmp_path, monkeypatch, results) == (0, "test_one\n")
 
-    def fake_run_pytest(*args, **kwargs):
-        return next(calls)
 
-    monkeypatch.setattr(run_tests, "run_pytest", fake_run_pytest)
-    monkeypatch.setenv("FLAKY_REPORT", str(report))
+def test_a_test_that_fails_on_retry_is_a_real_failure_and_not_reported(tmp_path, monkeypatch):
+    results = [(1, (["test_one"], ["test_one"], None)), (1, (["test_one"], ["test_one"], None))]
+    assert run_with(tmp_path, monkeypatch, results) == (1, "")
 
-    assert run_tests.run(["tests/test_example.py"], say=lambda _: None) == 1
-    assert report.read_text() == "test_one\n"
+
+def test_only_the_tests_that_passed_on_retry_are_reported(tmp_path, monkeypatch):
+    results = [(1, (["test_one", "test_two"], ["test_one", "test_two"], None)),
+               (1, (["test_one", "test_two"], ["test_two"], None))]
+    assert run_with(tmp_path, monkeypatch, results) == (1, "test_one\n")
+
+
+def test_a_run_where_everything_passes_writes_an_empty_report(tmp_path, monkeypatch):
+    assert run_with(tmp_path, monkeypatch, [(0, (["test_one"], [], None))]) == (0, "")
