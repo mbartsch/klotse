@@ -14,7 +14,9 @@ def test_the_shortcut_list_is_read_from_the_menus(qtbot, tmp_path, monkeypatch):
     qtbot.addWidget(win)
     rows = shortcut_rows(win.menuBar())
     assert rows and all(keys and action for action, keys in rows)
-    assert any(a.endswith("Preferences") and keys == win.preferences_action.shortcut().toString(QKeySequence.NativeText) for a, keys in rows)
+    preferences = win.preferences_action.shortcut().toString(QKeySequence.NativeText)
+    # macOS takes the standard Preferences key from the platform, which can give none offscreen; then it has no row
+    assert any(a.endswith("Preferences") and keys == preferences for a, keys in rows) == bool(preferences)
     dialog = ShortcutsDialog(rows, win)
     qtbot.addWidget(dialog)
     assert dialog.table.rowCount() == len(rows) and dialog.table.item(0, 0).text() == rows[0][0]

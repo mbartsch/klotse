@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
@@ -790,7 +791,7 @@ def test_the_big_cluster_notice_names_the_cluster_in_its_text_with_its_alias(qtb
     ws.set_big(True)
     win._maybe_big_notice(ws)
     box = win._big_notices[ws.context]
-    assert box.windowTitle() == "Production EU: big cluster"
+    assert box.windowTitle() == ("" if sys.platform == "darwin" else "Production EU: big cluster")  # Qt ignores a message box title on macOS
     assert box.text().startswith(f"Production EU ({ws.context}) is big, so Klotse reads it in a lighter way.")
     assert win._cluster_names(ws.context) == ("Production EU", f"Production EU ({ws.context})")
     box.accept()

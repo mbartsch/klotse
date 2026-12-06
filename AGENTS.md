@@ -51,6 +51,7 @@ git diff --check
 - On Windows, write multi-line Python to files; the Bash tool mangles heredocs, quotes and backslashes. Files are CRLF in the working tree: keep each file's line endings, never use `git -c core.autocrlf=false add`. A failing patch script can empty its target: compute the new text before opening for writing, prefer Edit, check `git diff --numstat`.
 - CI reruns each failed test once in a fresh process. Passing then means flaky (warning, `flaky-test` issue via `scripts/record_flaky.py`); failing again is a real failure (red check, no issue). See the CI notes.
 - A window the test does not hand to `qtbot` (a detached cluster window) must be closed by the test or by `MainWindow.shutdown`: left open, its workspace signals into deleted widgets and pytest-qt fails an unrelated later test.
+- A test process that dies (status -11) with no "Fatal Python error" in the log: read the "Native stack of a crashed test process" step of that Linux CI job (gdb backtrace of every thread from the core dump).
 - Known: after all tests pass the pytest process can still exit non-zero (139 or 127) when a `ClusterWorkspace` test is followed by a background-worker test. Report the pass count and the exit status separately.
 - Report only checks actually run. Offline tests and docker-desktop service-layer scripts do not prove live RBAC, drain, nsenter, terminals, other clusters or how a window looks on a display. `LIVE_TESTING.md` lists what is verified and pending. Features were mostly never seen on a real display, and several (Trivy, Prometheus, preflight on removed APIs, Several clusters with two clusters, Helm uninstall, embedded terminal on Linux/macOS, AWS plugin against AWS, packaged builds on clean machines) are unverified: say so.
 - `scripts/benchmark_large_cluster.py` is an offline synthetic benchmark. README captures: `PYTHONPATH=src python scripts/capture_screenshots.py` (offscreen, invented data).
@@ -69,7 +70,7 @@ git diff --check
 
 - Keep changes scoped to the request and preserve existing uncommitted work. Update this guide when behavior or the file map changes, concisely.
 - Shared table behavior goes in ResourceTable/TableModel, shared formatting in `manifest.py`, service mutations in `KubeService`.
-- Keep blocking network and terminal-opening work off the GUI thread (existing Worker or QProcess patterns, respect shutdown guards).
+- Keep blocking network and terminal-opening work off the GUI thread (existing Worker or QProcess patterns, respect shutdown guards). A `Worker` started on the pool needs `setAutoDelete(False)` and a reference until its answer arrives; otherwise its signals can be deleted while the queued answer is pending (#853, a segfault in `QObject::event`).
 - Keep Windows, macOS and Linux launch/terminal paths working; distinguish mocked coverage from actual OS verification.
 - Do not commit credentials, kubeconfig data, real secret values or per-user preferences.
 - Documentation changes do not authorize deployment, cloud-instance termination, pushing branches or live Kubernetes mutations.
