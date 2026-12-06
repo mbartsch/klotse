@@ -1915,6 +1915,10 @@ class MainWindow(QMainWindow):
         for ctx in list(self._connection_prompts):
             self._clear_connection_prompt(ctx)
         self.closing.emit()
+        # a detached window would outlive this one, and its workspace would keep signalling into this window's deleted widgets
+        for window in [*self._detached.values(), self._all_clusters_detached]:
+            if window is not None:
+                window.close()
         for ws in self.workspaces.values():
             ws.shutdown()
         QThreadPool.globalInstance().clear()
