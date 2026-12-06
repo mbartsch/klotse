@@ -167,7 +167,7 @@ jobs:
     permissions:
       contents: read
       issues: write  # opens or updates a flaky-test issue for a test that failed, then passed when run again
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -178,6 +178,7 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"
       SHARD_COUNT: "6"  # the length of the shard list above
+      KLOTSE_TEST_LIMIT_S: "120"  # a hung test is named and run again well inside the step limit below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -192,7 +193,7 @@ jobs:
         env:
           FLAKY_REPORT: ${{ runner.temp }}/flaky.txt
           SHARD: ${{ matrix.shard }}
-        timeout-minutes: 5  # a passing Linux shard takes 1-2 minutes with its set-up
+        timeout-minutes: 12  # a passing shard takes about 2 minutes; room for one 120 s hang and its rerun
         shell: bash
         run: |
           files=$(python -c "import glob, os; f = sorted(p.replace(os.sep, '/') for p in glob.glob('tests/test_*.py')); print(' '.join(f[int(os.environ['SHARD'])::int(os.environ['SHARD_COUNT'])]))")

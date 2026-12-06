@@ -1,6 +1,7 @@
 """#502 part 2: the Port forwards tab, log streams and tool windows are asked about before a cluster closes; one notice for
 every cluster that fails to connect; Preferences checks every page before it saves one, and asks about the kubeconfig
 before it saves anything; a detached window has its own status bar and the main menus' shortcuts."""
+import sys
 from types import SimpleNamespace
 
 from PySide6.QtCore import QSettings
@@ -76,7 +77,7 @@ def test_one_failed_connection_keeps_the_single_cluster_notice(qtbot, tmp_path, 
     monkeypatch.setattr(QMessageBox, "show", lambda self: shown.append((self.windowTitle(), self.text())))
     win._on_failed("eu", "refused")
     win._show_failures()
-    assert shown == [("Cannot connect", "eu\n\nrefused")]
+    assert shown == [("" if sys.platform == "darwin" else "Cannot connect", "eu\n\nrefused")]  # Qt ignores a message box title on macOS
     win._connection_prompts["eu"].close()
 
 
