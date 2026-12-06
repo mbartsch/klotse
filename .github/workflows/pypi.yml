@@ -88,8 +88,14 @@ jobs:
       - name: Install with pipx
         run: |
           python -m pip install --user pipx
+          # pipx checks ownership and permissions on every parent of its shared pip path.
+          umask 077
+          PIPX_HOME="$(mktemp -d "$HOME/klotse-pipx.XXXXXXXX")"
+          export PIPX_HOME
+          export PIPX_SHARED_LIBS="$PIPX_HOME/shared"
+          export PIPX_BIN_DIR="$PIPX_HOME/bin"
           python -m pipx install --python "$(which python)" dist/*.whl
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - name: Version and headless self-test
         run: |
           klotse --version

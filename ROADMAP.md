@@ -29,6 +29,8 @@ Table field actions (#203): right-click any cell to copy its value or use it as 
 
 Workload navigation (#829) adds one-step owner and child actions in resource menus and Details for Pods, Deployments, ReplicaSets, DaemonSets, StatefulSets, Jobs and CronJobs. Row menus group the Go to actions. Results open in the same cluster and pin the namespace. Upward navigation selects the UID-verified owner, and downward navigation lists all direct children.
 
+PyPI smoke tests use writable pipx paths on GitHub-hosted Ubuntu (#858).
+
 ## More ideas (second investigation)
 
 Resource table context menus (#233, implemented locally; pending review): row and bulk menus group inspection, workload operations, navigation/connectivity, and list controls with separators; delete, terminate, force terminate, node deletion and Helm uninstall actions sit in a final destructive section. Permission hints, read-only availability, and existing confirmations are preserved. Focused offscreen menu ordering checks are in `tests/test_bulk.py` and `tests/test_table_cells.py`.
