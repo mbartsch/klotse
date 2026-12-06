@@ -31,6 +31,16 @@ def test_disconnecting_a_detached_cluster_closes_its_window_and_does_not_reattac
     qtbot.waitUntil(lambda: not detached.isVisible(), timeout=2000)
 
 
+def test_closing_the_main_window_closes_its_detached_windows(qtbot, tmp_path):
+    # left open, a detached workspace kept signalling into the closed window's deleted status bar (the flaky shard-2 tests)
+    win = window(qtbot, tmp_path)
+    open_active(win)
+    assert win._detach_cluster(0)
+    detached = next(iter(win._detached.values()))
+    win.close()
+    assert not detached.isVisible() and not win._detached
+
+
 def test_a_reattached_cluster_tab_uses_its_alias(qtbot, tmp_path):
     win = window(qtbot, tmp_path)
     open_active(win)
@@ -57,6 +67,7 @@ def test_exit_asks_about_a_cluster_that_is_only_in_a_detached_window(qtbot, tmp_
     monkeypatch.setattr(QMessageBox, "question", answer)
     assert win.confirm_exit() is False
     assert ws.context in asked[0]
+    win._detached[ws.context].close()  # every exit is cancelled here, so closing the main window at teardown would not close it
 
 
 def test_closing_a_cluster_with_a_running_forward_asks_first(qtbot, tmp_path, monkeypatch):
