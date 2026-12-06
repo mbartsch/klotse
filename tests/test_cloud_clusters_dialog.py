@@ -53,6 +53,7 @@ def test_listing_fills_the_list_with_the_clusters_found(qtbot, tmp_path, monkeyp
     dlg._list()
     wait_for(qtbot, lambda: len(dlg._boxes) == 2)
     assert [box.text().split()[0] for box in dlg._boxes] == ["demo-prod", "demo-test"]
+    assert dlg._worker.autoDelete() is False  # its signals outlive the run until the answer is delivered (#853)
     assert dlg.add_button.isEnabled()
 
 

@@ -70,7 +70,7 @@ git diff --check
 
 - Keep changes scoped to the request and preserve existing uncommitted work. Update this guide when behavior or the file map changes, concisely.
 - Shared table behavior goes in ResourceTable/TableModel, shared formatting in `manifest.py`, service mutations in `KubeService`.
-- Keep blocking network and terminal-opening work off the GUI thread (existing Worker or QProcess patterns, respect shutdown guards).
+- Keep blocking network and terminal-opening work off the GUI thread (existing Worker or QProcess patterns, respect shutdown guards). A `Worker` started on the pool needs `setAutoDelete(False)` and a reference until its answer arrives; otherwise its signals can be deleted while the queued answer is pending (#853, a segfault in `QObject::event`).
 - Keep Windows, macOS and Linux launch/terminal paths working; distinguish mocked coverage from actual OS verification.
 - Do not commit credentials, kubeconfig data, real secret values or per-user preferences.
 - Documentation changes do not authorize deployment, cloud-instance termination, pushing branches or live Kubernetes mutations.
