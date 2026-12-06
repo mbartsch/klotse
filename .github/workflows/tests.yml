@@ -61,7 +61,7 @@ jobs:
         timeout-minutes: 8  # a normal install takes about 1-2 minutes; a stalled download must not hold the job
         run: python -m pip install -r requirements-dev.txt
       - name: Keep a core dump of a crashed test process (Linux)
-        if: runner.os == 'Linux'  # faulthandler prints nothing when a native stack overflow kills the process (#404)
+        if: runner.os == 'Linux'  # native frames; faulthandler's Python stack is sometimes missing from the log (#404)
         run: sudo sysctl -w kernel.core_pattern=/tmp/core.%p
       - name: Run test shard
         env:
@@ -126,7 +126,7 @@ jobs:
         timeout-minutes: 8  # a normal install takes about 1-2 minutes; a stalled download must not hold the job
         run: python -m pip install -r requirements-dev.txt
       - name: Keep a core dump of a crashed test process (Linux)
-        if: runner.os == 'Linux'  # faulthandler prints nothing when a native stack overflow kills the process (#404)
+        if: runner.os == 'Linux'  # native frames; faulthandler's Python stack is sometimes missing from the log (#404)
         run: sudo sysctl -w kernel.core_pattern=/tmp/core.%p
       - name: Run test shard
         env:
