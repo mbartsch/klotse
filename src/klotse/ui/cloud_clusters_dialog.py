@@ -161,6 +161,8 @@ class CloudClustersDialog(QDialog):
         values = self._values()
         self._set_busy(True, "Listing clusters…")
         worker = Worker(self._list_worker, plugin, source, values)
+        worker.setAutoDelete(False)  # keep its signals alive until the queued answer arrives (#853)
+        self._worker = worker
         worker.signals.result.connect(self._listed)
         worker.signals.error.connect(self._failed)
         QThreadPool.globalInstance().start(worker)
@@ -214,6 +216,8 @@ class CloudClustersDialog(QDialog):
         values = self._values()
         self._set_busy(True, f"Adding {len(chosen)} cluster(s)…")
         worker = Worker(self._add_worker, plugin, source, values, chosen, self.target_path)
+        worker.setAutoDelete(False)  # keep its signals alive until the queued answer arrives (#853)
+        self._worker = worker
         worker.signals.result.connect(self._added)
         worker.signals.error.connect(self._failed)
         QThreadPool.globalInstance().start(worker)
