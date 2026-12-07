@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urlsplit
 import time
 from concurrent.futures import ThreadPoolExecutor
 from heapq import heappush, heapreplace
+from types import SimpleNamespace
 
 from kubernetes import client, config, watch
 from kubernetes.client.exceptions import ApiException
@@ -310,8 +311,10 @@ class KubeService:
 
     big = False  # class defaults, so a service made without __init__ (tests) still works
     page_size = PAGE_SIZE
+    overview_backend = None
 
-    def __init__(self, kubeconfig=None):
+    def __init__(self, kubeconfig=None, *, overview_backend=None):
+        self.overview_backend = overview_backend
         self.read_only = False  # set by the workspace: every @mutating method refuses while this is true
         self.big = False  # big-cluster mode (see set_big): fewer, larger and parallel reads; the same results, a lighter Overview
         self.page_size = PAGE_SIZE
@@ -509,6 +512,9 @@ class KubeService:
                        if helper else "Sign in to the cluster again, then connect")
                 raise ConnectionError(f"The cluster did not accept the credentials (401 Unauthorized). {how}. "
                                       "Klotse does not run the sign-in: run it in a terminal first.") from e
+        if self.overview_backend is not None:
+            self._overview_context = context
+            self._overview_exec_env = dict(variables or {})
         self._api_client = api
         self._core = core
         self._apps = client.AppsV1Api(api)
@@ -2004,6 +2010,33 @@ class KubeService:
         result = (counts, {b: [map_pod(p) for p in pods] for b, pods in problems.items()})
         return (*result, namespace_counts) if include_namespace_counts else result
 
+    def _cluster_overview_pods(self):
+        backend = self.overview_backend
+        if backend is None:
+            return self._overview_pods(include_namespace_counts=True)
+        with backend.slots:
+            # The existing large-cluster phase shortcut and application proxy keep their Python paths.
+            if not backend.executable or self.proxy:
+                return self._overview_pods(include_namespace_counts=True)
+            if self.big:
+                counted = self._overview_pods_by_phase()
+                if counted is not None:
+                    return (*counted, None)
+            with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
+                result = backend.summary(self.kubeconfig, self._overview_context, None, self.page_size, self._overview_exec_env)
+                extra.update(pages=result["pages"], items=result["counts"]["pods"])
+            deserialize = self._api_client.deserialize
+            json_response = "content_type" in inspect.signature(deserialize).parameters
+
+            def problem_row(pod):
+                data = json.dumps(pod)
+                decoded = (deserialize(data, "V1Pod", "application/json") if json_response
+                           else deserialize(SimpleNamespace(data=data), "V1Pod"))
+                return map_pod(decoded)
+
+            lists = {bucket: [problem_row(pod) for pod in problems] for bucket, problems in result["problems"].items()}
+            return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
+
     def overview_cluster(self):
         # The five reads are independent and each is mostly waiting for the API server, so they run side by side: on a large
         # cluster (about 100 nodes, 2,700 pods) the one-after-another version took three times as long as `kubectl get pods -A`.
@@ -2015,7 +2048,7 @@ class KubeService:
                 return pool.submit(run)
 
             nodes_f = phase("overview.nodes", lambda: [map_node(n, include_raw=False) for n in self._iter_list(self._core.list_node)])
-            pods_f = phase("overview.pods", lambda: self._overview_pods(include_namespace_counts=True))
+            pods_f = phase("overview.pods", self._cluster_overview_pods)
             events_f = phase("overview.events", self._overview_events)
             spaces_f = phase("overview.namespaces", lambda: [ns.metadata.name for ns in self._iter_list(self._core.list_namespace)])
             usage_f = phase("overview.metrics", self.node_usage)

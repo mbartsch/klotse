@@ -1,6 +1,7 @@
 import ctypes
 import os
 import sys
+from functools import partial
 from threading import Timer
 from time import monotonic
 
@@ -66,7 +67,14 @@ def main(argv=None):
     app.setApplicationName("Klotse")
     app.setDesktopFileName("klotse")  # Wayland matches the window to klotse.desktop (see desktop_entry.py)
     app.setWindowIcon(branding.app_icon())
-    win = MainWindow(KubeService)  # a factory: each open cluster gets its own connection
+    overview = os.environ.get("KLOTSE_OVERVIEW_BACKEND")
+    backend = None
+    if overview:
+        from .k8s.overview_backend import OverviewBackend
+        backend = OverviewBackend(None if overview == "python" else overview)
+
+    factory = KubeService if backend is None else partial(KubeService, overview_backend=backend)
+    win = MainWindow(factory)  # each open cluster gets its own connection
     win.restore_clusters()  # only the clusters the user asked to remember when exiting; otherwise a clean list
     exit_timer = None
 
@@ -80,6 +88,8 @@ def main(argv=None):
             exit_timer.start()
 
     win.closing.connect(bound_shutdown)
+    if backend is not None:
+        win.closing.connect(backend.close)
     # Also cover native application Quit, which may bypass the window close event.
     app.aboutToQuit.connect(win.shutdown)
     win.show()
