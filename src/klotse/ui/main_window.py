@@ -31,7 +31,7 @@ from ..k8s.proxy_settings import ProxySettings
 from ..k8s import cloud_detect
 from ..k8s.connect_help import auth_info
 from ..k8s.sign_in import sign_in_argv
-from ..k8s.timing import timings
+from ..k8s.timing import ProcessTimingSampler, timings
 from ..workers import Worker
 from .terminal import open_terminal
 from .metrics_sources import ForwardDefaults, MetricsSources
@@ -147,6 +147,8 @@ class MainWindow(QMainWindow):
         self.context_files = {}  # context name -> kubeconfig file it came from (None = default); see _load_contexts
         self.read_only_clusters = ReadOnlyClusters(self.label_settings.store)  # contexts marked read-only, kept across starts
         self.debug_settings = DebugSettings(self.label_settings.store)  # Preferences > Debug: the timing log
+        self._timing_timer = QTimer(self, interval=1000, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
+        self._timing_timer.timeout.connect(self._sample_timing_log)
         self.apply_timing_log()
         self.audit_log = AuditLog(os.path.join(os.path.dirname(self.label_settings.store.fileName()), "audit.log"))  # what was changed from here
         self.session = ClusterSession(self.label_settings.store)  # clusters to reconnect, only if the user said so
@@ -1617,8 +1619,18 @@ class MainWindow(QMainWindow):
     def apply_timing_log(self):
         """Switch the timing log on or off to match the Debug preference (or KLOTSE_TIMINGS=1)."""
         from .. import __display_version__
-        timings.configure(self.timing_log_path(), self.debug_settings.timings, __display_version__)
+        enabled = timings.configure(self.timing_log_path(), self.debug_settings.timings, __display_version__)
+        if enabled and not self._timing_timer.isActive():
+            self._timing_sampler = ProcessTimingSampler()
+            self._timing_timer.start()
+        elif not enabled:
+            self._timing_timer.stop()
         self._sync_thread_status()
+
+    def _sample_timing_log(self):
+        if timings.enabled:
+            self._timing_sampler.record(timings, self._timing_timer.interval() / 1000)
+            self._timing_timer.start()
 
     def _sync_thread_status(self):
         """Show aggregate per-cluster worker usage only while debug timing is enabled."""
@@ -1941,6 +1953,7 @@ class MainWindow(QMainWindow):
             return
         self._shutting_down = True
         self._thread_status_timer.stop()
+        self._timing_timer.stop()
         for ctx in list(self._connection_retries):
             self._cancel_connection_retry(ctx)
         for ctx in list(self._connection_prompts):

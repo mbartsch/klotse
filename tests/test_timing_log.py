@@ -128,3 +128,38 @@ def test_debug_setting_is_saved_and_preferences_has_the_box(tmp_path, qtbot):
     dialog._save()
     assert DebugSettings(store).timings is True
     assert PreferencesDialog(KubeconfigSettings(store), tmp_path).timing_box is None
+
+
+def test_debug_session_samples_process_and_correlates_workspace_job(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from test_app import FakeService, open_active
+    from klotse.ui.customizations import LabelSettings
+    from klotse.ui.main_window import MainWindow
+
+    monkeypatch.setenv(timing.ENV, "1")
+    store = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    win = MainWindow(FakeService, label_settings=LabelSettings(store))
+    qtbot.addWidget(win)
+    log = tmp_path / "timings.log"
+    try:
+        open_active(win)
+        ws = win.workspace("ctx")
+
+        def measured_job():
+            return 1
+
+        got = []
+        ws._run(measured_job, got.append)
+        qtbot.waitUntil(lambda: got == [1])
+        qtbot.waitUntil(lambda: any(row["kind"] == "process" for row in lines(log)), timeout=5000)
+        rows = lines(log)
+        sample = next(row for row in rows if row["kind"] == "process")
+        assert sample["rss_bytes"] > 0 and sample["cpu_percent"] >= 0 and sample["gui_lag"] >= 0
+        worker, total = [row for row in rows if row["label"].endswith("measured_job")]
+        assert (worker["kind"], total["kind"]) == ("worker", "total")
+        assert worker["job_id"] == total["job_id"]
+        assert worker["queued"] >= 0 and total["delivery"] >= 0 and total["gui"] >= 0
+    finally:
+        win.shutdown()
+        monkeypatch.delenv(timing.ENV)
+        timing.timings.configure(None, False)
