@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -111,19 +114,47 @@ func summarize(ctx context.Context, pods coreclient.PodInterface, pageSize int64
 	}
 }
 
-func handle(ctx context.Context, req request) response {
-	out := response{Version: protocol, ID: req.ID}
-	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
-		out.Error = "Invalid Go overview request"
-		return out
+// clients keeps one client per kubeconfig, context and exec environment; an entry is dropped when its read fails,
+// so a refreshed sign-in (a rewritten kubeconfig) is picked up by the next request.
+var clients sync.Map
+
+func clientKey(req request) string {
+	names := make([]string, 0, len(req.ExecEnv))
+	for name := range req.ExecEnv {
+		names = append(names, name)
 	}
+	sort.Strings(names)
+	key := req.Kubeconfig + "\x00" + req.Context
+	for _, name := range names {
+		key += "\x00" + name + "=" + req.ExecEnv[name]
+	}
+	return key
+}
+
+func clientFor(req request) (coreclient.CoreV1Interface, string, error) {
+	key := clientKey(req)
+	if cached, ok := clients.Load(key); ok {
+		return cached.(coreclient.CoreV1Interface), key, nil
+	}
+	cfg, problem := restConfig(req)
+	if problem != "" {
+		return nil, key, errors.New(problem)
+	}
+	client, err := coreclient.NewForConfig(cfg)
+	if err != nil {
+		return nil, key, errors.New("Go overview could not initialize the Kubernetes client")
+	}
+	cached, _ := clients.LoadOrStore(key, coreclient.CoreV1Interface(client))
+	return cached.(coreclient.CoreV1Interface), key, nil
+}
+
+func restConfig(req request) (*rest.Config, string) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	rules.ExplicitPath = req.Kubeconfig
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: req.Context})
 	cfg, err := loader.ClientConfig()
 	if err != nil {
-		out.Error = "Go overview could not load kubeconfig for the selected context"
-		return out
+		return nil, "Go overview could not load kubeconfig for the selected context"
 	}
 	if cfg.ExecProvider != nil && len(req.ExecEnv) != 0 {
 		env := cfg.ExecProvider.Env[:0]
@@ -138,15 +169,27 @@ func handle(ctx context.Context, req request) response {
 		cfg.ExecProvider.Env = env
 	}
 	cfg.Timeout = 30 * time.Second
-	client, err := coreclient.NewForConfig(cfg)
+	return cfg, ""
+}
+
+func handle(ctx context.Context, req request) response {
+	out := response{Version: protocol, ID: req.ID}
+	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
+		out.Error = "Invalid Go overview request"
+		return out
+	}
+	client, key, err := clientFor(req)
 	if err != nil {
-		out.Error = "Go overview could not initialize the Kubernetes client"
+		log.Printf("request %d, context %q: %v", req.ID, req.Context, err)
+		out.Error = err.Error()
 		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
 	if err != nil {
+		clients.Delete(key)
+		log.Printf("request %d, context %q: list Pods: %v", req.ID, req.Context, err)
 		out.Error = "Go overview could not list Pods"
 		var status *apierrors.StatusError
 		if errors.As(err, &status) {

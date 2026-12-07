@@ -1,6 +1,6 @@
 # Local Go Overview prototype
 
-Klotse's source launcher can use a Go child process for the cluster Overview's full Pod scan. The child uses the context's kubeconfig and returns counts by status, namespace and node, plus up to 500 pending Pods and 500 failed Pods for the existing drill-downs. The app owns the process and communicates over its private stdin and stdout pipes. Python handles the rest of the Overview.
+Klotse's source launcher can use a Go child process for the cluster Overview's full Pod scan. The child uses the context's kubeconfig and returns counts by status, namespace and node, plus up to 500 pending Pods and 500 failed Pods for the existing drill-downs. The app owns the process and communicates over its private stdin and stdout pipes; the child logs failures (request ID, context, error, never credentials) on stderr. It keeps one client per kubeconfig, context and exec environment and drops it after a failed read, so a renewed sign-in takes effect on the next scan. Python handles the rest of the Overview.
 
 ## Build and compare on macOS or Linux
 
@@ -18,9 +18,10 @@ Look for `go:overview.pods` entries to confirm which scans used Go. Klotse's app
 
 Compare the displayed counts, maximum `gui_lag`, and time to the first usable Overview. The timing log's `rss_bytes` samples the Python process. To measure combined resident memory, sample both processes at the same time and add their RSS values. On macOS or Linux, `ps -axo pid,ppid,rss,command` shows RSS in KiB. Match the backend's parent PID to Klotse.
 
-## Offline integration check
+## Offline checks
 
 ```sh
+(cd backend && go test -race ./...)
 KLOTSE_TEST_GO_BACKEND=/tmp/klotse-overview-backend \
   PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_overview_backend.py
 ```
