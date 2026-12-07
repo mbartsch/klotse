@@ -850,18 +850,19 @@ class MainWindow(QMainWindow):
         wanted = [ctx for ctx in remembered if ctx in self.contexts]
         spaces = self.session.namespaces()
         views = self.session.view_keys()
-        for ctx in wanted:
-            self.open_cluster(ctx)
-            if ctx in spaces and ctx in self.workspaces:
-                self.workspaces[ctx].restore_namespace = spaces[ctx]  # applied when the namespace list arrives
-            if ctx in self.workspaces:  # the views that were open at exit open again, in their order (#501)
-                for key in views.get(ctx, []):
-                    if key in self.workspaces[ctx].views:
-                        self.workspaces[ctx].open_view(key)
-        if current in wanted:
-            self.open_cluster(current)  # focus the one that was in front
-        if wanted:
-            self.status.showMessage(f"Reconnecting {', '.join(wanted)}")
+        with timings.timed("phase", "startup.restore_workspaces", clusters=len(wanted)):
+            for ctx in wanted:
+                self.open_cluster(ctx)
+                if ctx in spaces and ctx in self.workspaces:
+                    self.workspaces[ctx].restore_namespace = spaces[ctx]  # applied when the namespace list arrives
+                if ctx in self.workspaces:  # the views that were open at exit open again, in their order (#501)
+                    for key in views.get(ctx, []):
+                        if key in self.workspaces[ctx].views:
+                            self.workspaces[ctx].open_view(key, load=False)
+            if current in wanted:
+                self.open_cluster(current)  # focus the one that was in front
+            if wanted:
+                self.status.showMessage(f"Reconnecting {', '.join(wanted)}")
         return wanted
 
     def workspace(self, context=None):
@@ -881,8 +882,9 @@ class MainWindow(QMainWindow):
         if ctx in self.workspaces:
             self.clusters.setCurrentWidget(self.workspaces[ctx])
             return
-        ws = ClusterWorkspace(self.new_service(ctx), ctx, label_settings=self.label_settings,
-                              terminal_settings=self.terminal_settings, plugins=self.plugins, audit_log=self.audit_log)
+        with timings.timed("phase", "workspace.create", cluster=ctx):
+            ws = ClusterWorkspace(self.new_service(ctx), ctx, label_settings=self.label_settings,
+                                  terminal_settings=self.terminal_settings, plugins=self.plugins, audit_log=self.audit_log)
         self.workspaces[ctx] = ws
         ws.display_name = self.aliases.display(ctx)  # the analysis windows name the cluster by its alias (#499)
         self._remember_auto_refresh(ws)
@@ -1942,7 +1944,7 @@ class MainWindow(QMainWindow):
         if self.nav.is_collapsed(ws.context) and "overview" in ws.views:
             # a cluster collapsed in the list stays collapsed: its row is selected and its Overview comes to the front (#825)
             self.nav.select_cluster(ws.context)
-            ws.open_view("overview")
+            ws.open_view("overview", load=ws._ready)
         elif ws.tabs.count():
             self.nav.select_view(ws.context, ws.tabs.currentWidget().view_key)
         else:

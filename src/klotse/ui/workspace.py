@@ -288,6 +288,7 @@ class ClusterWorkspace(QMainWindow):
         self.restore_namespace = None  # the namespace chosen when the session was saved; used once, when the list arrives
         self._ready = False  # set once connected
         self._opening = False
+        self._deferred_views = set()
         self._auto_timer = QTimer(self, interval=AUTO_REFRESH_MS)
         self._auto_timer.timeout.connect(self._auto_refresh)
         self._node_pods = {}  # node -> last counted pods, kept so a reload does not blank the column
@@ -1001,6 +1002,7 @@ class ClusterWorkspace(QMainWindow):
         widget = self.tabs.widget(index)
         self.tabs.removeTab(index)
         key = getattr(widget, "view_key", "")
+        self._deferred_views.discard(key)
         if key.startswith("workload-navigation:"):
             self.views.pop(key)
             self.loaders.pop(key)
@@ -1027,14 +1029,18 @@ class ClusterWorkspace(QMainWindow):
             self.view_opened.emit(widget.view_key)
             self._sync_ns_selector()
             self._sync_details_to_tab(widget)
-            if not self._opening:  # a tab that comes to the front is stale, reload it
-                self.load_foreground()
+            if not self._opening:
+                key = widget.view_key
+                if self._ready and key in self._deferred_views:
+                    self.load_view(key)  # a restored tab needs its first load even when auto-refresh is off
+                else:
+                    self.load_foreground()
             self._sync_watch()
         else:
             self.detail.clear_row()
             self._fit_details_to_tab(empty=True)
 
-    def open_view(self, key, *, reload=False):
+    def open_view(self, key, *, reload=False, load=True):
         if key.startswith("crd-group:") and key not in self.views:  # a navigator sub item: its tab is made on first use
             self.open_crd_group(key.partition(":")[2])
             return
@@ -1043,7 +1049,10 @@ class ClusterWorkspace(QMainWindow):
             self._show_view(key)
         finally:
             self._opening = False
-        if reload or not (self.is_manual(key) and key in self._last_load and not self._stale_scope(key)):
+        if not load:
+            if key not in self._last_load:
+                self._deferred_views.add(key)
+        elif reload or not (self.is_manual(key) and key in self._last_load and not self._stale_scope(key)):
             self.load_view(key)
 
     def static_view_keys(self):
@@ -1483,6 +1492,7 @@ class ClusterWorkspace(QMainWindow):
     def load_view(self, key):
         if self._closed:
             return
+        self._deferred_views.discard(key)
         fetch, scoped, sink = self.loaders[key]
         widget = self.views[key][0]
         api_options = {}
