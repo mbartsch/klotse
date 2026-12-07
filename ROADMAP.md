@@ -28,6 +28,7 @@ Separate, also not built: GCP and Azure plugins like the AWS one (see "Not built
 Table field actions (#203): right-click any cell to copy its value or use it as an exact column filter, including Nodes and Pods. Generated filters use readable equality for ordinary values; wildcard characters and complex quoting keep an escaped exact regex. Checked with offscreen tests; no manual display check.
 
 All clusters columns (#861): the All clusters page shows CPU and memory in use against allocatable (allocatable only without metrics-server), the nodes' kubelet version (a range when they differ), and failing pods and warning events as separate columns, all from each cluster's Overview data with no extra API calls. Offscreen tests only; no display or live-cluster check.
+All clusters cards (#862): Table / Cards buttons on the All clusters page switch to one card per connected cluster (the table's values as label: value lines, coloured state) and the choice is kept between starts (`all_clusters/layout`). Cards follow the filter; a click or focus selects (detail strip, Open/Refresh), double-click or Enter opens the cluster. Offscreen tests only; no display check.
 
 Workload navigation (#829) adds one-step owner and child actions in resource menus and Details for Pods, Deployments, ReplicaSets, DaemonSets, StatefulSets, Jobs and CronJobs. Row menus group the Go to actions. Results open in the same cluster and pin the namespace. Upward navigation selects the UID-verified owner, and downward navigation lists all direct children.
 

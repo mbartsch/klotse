@@ -5,8 +5,8 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import theme
 
@@ -21,8 +21,12 @@ class ClusterOverview(QWidget):
     HEADERS = ("Cluster", "State", "Nodes ready / total", "Pods running / pending", "CPU", "Memory", "Version",
                "Failing pods", "Warning events", "Updated")
 
-    def __init__(self, parent=None):
+    LAYOUT_KEY = "all_clusters/layout"
+    CARD_COLUMNS = 3  # shortcut: fixed width grid, make it follow the page width if people run many clusters on wide screens
+
+    def __init__(self, parent=None, settings=None):
         super().__init__(parent)
+        self._settings = settings
         self.setObjectName("clusterOverview")
         self.setAccessibleName("All clusters overview")
         self._workspaces = {}
@@ -31,6 +35,7 @@ class ClusterOverview(QWidget):
         self._states = {}
         self._updated = {}
         self._hooks = set()
+        self._cards = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 24)
@@ -59,6 +64,17 @@ class ClusterOverview(QWidget):
         self.fit_button.setToolTip("Fit column widths to their contents")
         self.fit_button.clicked.connect(self.fit_columns)
         heading.addWidget(self.fit_button)
+        self.table_button = QPushButton("Table")
+        self.cards_button = QPushButton("Cards")
+        self.table_button.setToolTip("Show the clusters as rows")
+        self.cards_button.setToolTip("Show one card per cluster")
+        self._layout_group = QButtonGroup(self)
+        for button in (self.table_button, self.cards_button):
+            button.setCheckable(True)
+            self._layout_group.addButton(button)
+            heading.addWidget(button)
+        self.table_button.clicked.connect(lambda: self.set_layout("table"))
+        self.cards_button.clicked.connect(lambda: self.set_layout("cards"))
         root.addLayout(heading)
 
         self.summary = QLabel()
@@ -87,7 +103,19 @@ class ClusterOverview(QWidget):
         self.table.horizontalHeader().setMinimumSectionSize(100)
         self.table.itemSelectionChanged.connect(self._show_detail)
         self.table.cellDoubleClicked.connect(lambda row, _column: self._open_row(row))
-        root.addWidget(self.table, 1)
+        self.cards_page = QWidget()
+        self.cards_page.setObjectName("clusterCards")
+        self.cards_grid = QGridLayout(self.cards_page)
+        self.cards_grid.setContentsMargins(0, 0, 0, 0)
+        self.cards_grid.setSpacing(12)
+        cards_scroll = QScrollArea()
+        cards_scroll.setWidgetResizable(True)
+        cards_scroll.setFrameShape(QFrame.NoFrame)
+        cards_scroll.setWidget(self.cards_page)
+        self.views = QStackedWidget()
+        self.views.addWidget(self.table)
+        self.views.addWidget(cards_scroll)
+        root.addWidget(self.views, 1)
 
         self.detail = QFrame()
         self.detail.setObjectName("clusterOverviewDetail")
@@ -115,6 +143,20 @@ class ClusterOverview(QWidget):
 
         self._apply_table_style()
         self._set_summary()
+        saved = self._settings.value(self.LAYOUT_KEY, "table") if self._settings is not None else "table"
+        self.set_layout(saved if saved in ("table", "cards") else "table")
+
+    def layout_name(self):
+        return "cards" if self.views.currentIndex() == 1 else "table"
+
+    def set_layout(self, name):
+        """Show the table or the cards; the choice is kept between starts when the page has a settings store."""
+        cards = name == "cards"
+        self.views.setCurrentIndex(1 if cards else 0)
+        (self.cards_button if cards else self.table_button).setChecked(True)
+        self.fit_button.setEnabled(not cards)
+        if self._settings is not None:
+            self._settings.setValue(self.LAYOUT_KEY, "cards" if cards else "table")
 
     def _apply_table_style(self):
         self.table.setStyleSheet(
@@ -178,20 +220,13 @@ class ClusterOverview(QWidget):
         for context in self._workspaces:
             row = self.table.rowCount()
             self.table.insertRow(row)
-            values = self._rows.get(context, {})
-            name = self._names.get(context, context)
             state = self._states.get(context, "Loading")
-            cells = (name, state,
-                     f"{values.get('nodes_ready', 0)} / {values.get('nodes', 0)}" if values else "—",
-                     f"{values.get('running', 0)} / {values.get('pending', 0)}" if values else "—",
-                     values.get("cpu") or "—", values.get("memory") or "—", values.get("version") or "—",
-                     str(values.get("failed", 0)) if values else "—", str(values.get("warnings", 0)) if values else "—",
-                     self._updated.get(context, "—"))
+            cells = self._cells(context)
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.UserRole, context)
                 if column == 1:
-                    item.setForeground(QColor(theme.OK if state == "Healthy" else theme.WARN if state in ("Loading", "Needs attention") else theme.BAD))
+                    item.setForeground(QColor(_state_color(state)))
                 self.table.setItem(row, column, item)
         self._filter(self.search.text())
         if selected:
@@ -200,6 +235,45 @@ class ClusterOverview(QWidget):
                     self.table.selectRow(row)
                     break
         self._set_summary()
+
+    def _cells(self, context):
+        """The texts of one cluster's row, in HEADERS order; the cards show the same values."""
+        values = self._rows.get(context, {})
+        name = self._names.get(context, context)
+        state = self._states.get(context, "Loading")
+        return (name, state,
+                f"{values.get('nodes_ready', 0)} / {values.get('nodes', 0)}" if values else "—",
+                f"{values.get('running', 0)} / {values.get('pending', 0)}" if values else "—",
+                values.get("cpu") or "—", values.get("memory") or "—", values.get("version") or "—",
+                str(values.get("failed", 0)) if values else "—", str(values.get("warnings", 0)) if values else "—",
+                self._updated.get(context, "—"))
+
+    def _rebuild_cards(self):
+        """One card per cluster the filter shows, in table order; the table's selection is the card selection."""
+        while self.cards_grid.count():
+            widget = self.cards_grid.takeAt(0).widget()
+            if widget is not None:
+                widget.deleteLater()  # a card may be inside its own click handler
+        self._cards = {}
+        shown = [self.table.item(row, 0).data(Qt.UserRole) for row in range(self.table.rowCount())
+                 if not self.table.isRowHidden(row)]
+        for index, context in enumerate(shown):
+            card = _ClusterCard(context, self._cells(context), self)
+            self._cards[context] = card
+            self.cards_grid.addWidget(card, index // self.CARD_COLUMNS, index % self.CARD_COLUMNS)
+        self.cards_grid.setRowStretch(self.cards_grid.rowCount(), 1)
+        self._mark_selected_card()
+
+    def _mark_selected_card(self):
+        selected = self._selected_context()
+        for context, card in self._cards.items():
+            card.set_selected(context == selected)
+
+    def select_cluster(self, context):
+        for row in range(self.table.rowCount()):
+            if self.table.item(row, 0).data(Qt.UserRole) == context:
+                self.table.selectRow(row)
+                return
 
     def _set_summary(self):
         healthy = sum(self._states.get(c) == "Healthy" for c in self._workspaces)
@@ -214,6 +288,7 @@ class ClusterOverview(QWidget):
         for row in range(self.table.rowCount()):
             name = self.table.item(row, 0).text().casefold()
             self.table.setRowHidden(row, bool(needle and needle not in name))
+        self._rebuild_cards()
 
     def _selected_context(self):
         items = self.table.selectedItems()
@@ -221,6 +296,7 @@ class ClusterOverview(QWidget):
 
     def _show_detail(self):
         context = self._selected_context()
+        self._mark_selected_card()
         if not context:
             self.detail_title.setText("Select a cluster")
             self.detail_text.setText("Choose a row to see its current totals and actions.")
@@ -272,3 +348,62 @@ def _versions(nodes):
     if not found:
         return ""
     return found[0] if len(found) == 1 else f"{found[0]} – {found[-1]}"
+
+
+def _state_color(state):
+    return theme.OK if state == "Healthy" else theme.WARN if state in ("Loading", "Needs attention") else theme.BAD
+
+
+class _ClusterCard(QFrame):
+    """One cluster's tile: name, coloured state, then the table's other columns as label: value lines."""
+
+    def __init__(self, context, cells, page):
+        super().__init__(page.cards_page)
+        self.context = context
+        self._page = page
+        self.setObjectName("clusterCard")
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(f"{cells[0]}: {cells[1]}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(4)
+        title = QLabel(cells[0])
+        title.setStyleSheet(f"font-weight: 600; color: {theme.TEXT}; border: 0;")
+        layout.addWidget(title)
+        state = QLabel(cells[1])
+        state.setStyleSheet(f"color: {_state_color(cells[1])}; border: 0;")
+        layout.addWidget(state)
+        facts = QGridLayout()
+        facts.setHorizontalSpacing(12)
+        for row, (header, text) in enumerate(zip(page.HEADERS[2:], cells[2:])):
+            label = QLabel(header)
+            label.setStyleSheet(f"color: {theme.MUTED}; border: 0;")
+            value = QLabel(text)
+            value.setStyleSheet(f"color: {theme.TEXT}; border: 0;")
+            facts.addWidget(label, row, 0)
+            facts.addWidget(value, row, 1)
+        facts.setColumnStretch(1, 1)
+        layout.addLayout(facts)
+        self.set_selected(False)
+
+    def set_selected(self, selected):
+        background = theme.SELECTED_ROW if selected else theme.BASE
+        self.setStyleSheet(f"QFrame#clusterCard {{ background: {background}; border: 1px solid {theme.BORDER}; border-radius: 8px; }}"
+                           f" QFrame#clusterCard:focus {{ border-color: {theme.TEXT}; }}")
+
+    def mousePressEvent(self, event):
+        self._page.select_cluster(self.context)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self._page.open_requested.emit(self.context)
+
+    def focusInEvent(self, event):
+        self._page.select_cluster(self.context)
+        super().focusInEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._page.open_requested.emit(self.context)
+        else:
+            super().keyPressEvent(event)

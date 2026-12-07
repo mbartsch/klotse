@@ -95,3 +95,40 @@ def test_all_clusters_shows_usage_version_and_problems_861(qtbot):
     assert page.table.item(1, column["Version"]).text() == "v1.30.4"
     page.table.selectRow(0)
     assert "Kubernetes v1.9.1 – v1.30.4" in page.detail_text.text()
+
+
+def test_all_clusters_cards_follow_filter_selection_and_open_862(qtbot, tmp_path):
+    from PySide6.QtCore import QSettings, Qt
+
+    store = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    page = ClusterOverview(settings=store)
+    qtbot.addWidget(page)
+    assert page.layout_name() == "table"
+    first, second = FakeWorkspace(), FakeWorkspace()
+    page.set_workspaces({"prod": first, "staging": second}, {"prod": "Production", "staging": "Staging"})
+    first.overview_updated.emit(overview(failed=1))
+    second.overview_updated.emit(overview(ready=2, nodes=2, pending=0))
+
+    page.cards_button.click()
+    assert page.layout_name() == "cards" and page.views.currentIndex() == 1
+    assert store.value(ClusterOverview.LAYOUT_KEY) == "cards"
+    assert list(page._cards) == ["prod", "staging"]
+    assert page._cards["prod"].accessibleName() == "Production: Needs attention"
+
+    opened = []
+    page.open_requested.connect(opened.append)
+    qtbot.mouseClick(page._cards["staging"], Qt.LeftButton)
+    assert page._selected_context() == "staging"
+    assert page.detail_title.text() == "Staging"
+    assert page.open_button.isEnabled()
+    qtbot.mouseDClick(page._cards["staging"], Qt.LeftButton)
+    assert opened == ["staging"]
+
+    page.search.setText("prod")
+    assert list(page._cards) == ["prod"]
+
+    again = ClusterOverview(settings=store)  # the layout choice is remembered
+    qtbot.addWidget(again)
+    assert again.layout_name() == "cards"
+    again.table_button.click()
+    assert store.value(ClusterOverview.LAYOUT_KEY) == "table"
