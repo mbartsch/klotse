@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QThreadPool
@@ -142,7 +143,7 @@ def pytest_runtest_makereport(item, call):
     lines += [f"  {entry}" for entry in _TRACE["status"][-30:]]
     slow = _TRACE["slow"]
     if slow is not None:
-        faulthandler.cancel_dump_traceback_later()
+        _stop_sampling()
         slow.seek(0)
         lines.append("every thread, each 2 s while the test ran (the last 6000 characters):\n" + slow.read()[-6000:])
     with tempfile.TemporaryFile("w+") as dump:
@@ -150,6 +151,25 @@ def pytest_runtest_makereport(item, call):
         dump.seek(0)
         lines.append("threads:\n" + dump.read())
     report.sections.append(("background workers", "\n".join(lines)))
+
+
+def _sample_threads(slow, stop):
+    # Holds the GIL while it reads the frames. faulthandler.dump_traceback_later, used before, reads them from its watchdog thread
+    # without the GIL while the GUI thread runs Python, and killed the process (#403: SIGSEGV in PyCode_Addr2Line during a sort).
+    while not stop.wait(2):
+        names = {thread.ident: thread.name for thread in threading.enumerate()}
+        for ident, frame in sys._current_frames().items():
+            if ident != threading.get_ident():
+                slow.write(f"Thread {ident} ({names.get(ident, '?')}):\n" + "".join(traceback.format_stack(frame)))
+        slow.write("\n")
+
+
+def _stop_sampling():
+    sampler = _TRACE.get("sampler")
+    if sampler is not None:
+        sampler[1].set()
+        sampler[0].join()
+        _TRACE["sampler"] = None
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +182,10 @@ def own_thread_pool(monkeypatch):
 
     slow = tempfile.TemporaryFile("w+")
     _TRACE.update(began=time.monotonic(), queued=[], runs=[], status=[], slow=slow)
-    faulthandler.dump_traceback_later(2, repeat=True, file=slow)  # where every thread is while a test takes long
+    stop = threading.Event()  # where every thread is while a test takes long
+    sampler = threading.Thread(target=_sample_threads, args=(slow, stop), name="test-stack-sampler", daemon=True)
+    _TRACE["sampler"] = (sampler, stop)
+    sampler.start()
     for kind in (Worker, _LoadPlugin):
         monkeypatch.setattr(kind, "run", _traced(kind.run))
     for name in ("set_loading", "set_error", "set_rows", "append_rows", "show_status", "_loading_tick"):
@@ -170,7 +193,7 @@ def own_thread_pool(monkeypatch):
     pool = _TracedPool()
     monkeypatch.setattr(QThreadPool, "globalInstance", staticmethod(lambda: pool))
     yield pool
-    faulthandler.cancel_dump_traceback_later()
+    _stop_sampling()
     _TRACE["slow"] = None
     slow.close()
     pool.clear()
