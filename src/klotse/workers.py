@@ -1,4 +1,5 @@
 import time
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, QRunnable, Signal
 
@@ -18,6 +19,8 @@ class Worker(QRunnable):
         self.fn, self.args = fn, args
         self.submitted = None  # perf_counter() when it was queued (set by the workspace; only used by the timing log)
         self.context = None
+        self.job_id = uuid4().hex if timings.enabled else None
+        self.finished_at = None
         self.signals = _Signals()
 
     def run(self):
@@ -37,5 +40,6 @@ class Worker(QRunnable):
     def _log(self, started, result, error):
         if timings.enabled:
             queued = round(started - self.submitted, 3) if self.submitted is not None else None
-            timings.record("worker", name_of(self.fn), time.perf_counter() - started, queued=queued, items=size_of(result),
-                           error=error or None, cluster=self.context)
+            self.finished_at = time.perf_counter()
+            timings.record("worker", name_of(self.fn), self.finished_at - started, queued=queued, items=size_of(result),
+                           error=error or None, cluster=self.context, job_id=self.job_id)

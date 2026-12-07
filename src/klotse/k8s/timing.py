@@ -8,7 +8,9 @@ Kinds written: `session` (start line: version, platform), `connect`, `phase` (st
 nodes / pods / events), `api-list` (one paged list call: pages, items, seconds spent in the Kubernetes client including its JSON
 decoding), `plugin` (enrichment, overview and bundled AWS phases, with plugin id, resource kind, count and outcome where applicable),
 `worker` (a background call as the GUI asked for it: `queued` = seconds waiting for a free thread, `seconds` = the call,
-`items` = size of the answer), `gui` (the GUI thread's work on an answer: filling a table) and `total` (asking to answer shown)."""
+`items` = size of the answer), `gui` (the GUI thread's work on an answer: filling a table) and `total` (submission through callback, with delivery in seconds from worker
+completion to callback entry). Worker and total records share a job_id. Process samples record elapsed seconds, GUI timer lag,
+process CPU percent where one full core is 100%, and current resident bytes."""
 import contextlib
 import json
 import os
@@ -16,6 +18,8 @@ import platform
 import threading
 import time
 from datetime import datetime, timezone
+
+import psutil
 
 MAX_BYTES = 2_000_000
 ENV = "KLOTSE_TIMINGS"
@@ -68,6 +72,33 @@ class TimingLog:
             yield extra
         finally:
             self.record(kind, label, time.perf_counter() - start, **{**info, **extra})
+
+
+class ProcessTimingSampler:
+    """Sample process usage and the lateness of a one-shot GUI timer."""
+
+    def __init__(self):
+        try:
+            self._process = psutil.Process()
+        except (OSError, psutil.Error):
+            self._process = None
+        self._last_wall = time.perf_counter()
+        self._last_cpu = time.process_time()
+
+    def record(self, log, interval):
+        now = time.perf_counter()
+        cpu = time.process_time()
+        elapsed = now - self._last_wall
+        rss = None
+        if self._process is not None:
+            try:
+                rss = self._process.memory_info().rss
+            except (OSError, psutil.Error):
+                pass
+        log.record("process", "gui_timer", elapsed, gui_lag=round(max(0, elapsed - interval), 3),
+                   cpu_percent=round(100 * (cpu - self._last_cpu) / elapsed, 2), rss_bytes=rss)
+        self._last_wall = time.perf_counter()
+        self._last_cpu = time.process_time()
 
 
 timings = TimingLog()

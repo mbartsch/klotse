@@ -1724,7 +1724,9 @@ class ClusterWorkspace(QMainWindow):
                     began = time.perf_counter()
                     cb(*a)
                     end = time.perf_counter()
-                    timings.record("total", name_of(fn), end - asked, gui=round(end - began, 3), cluster=self.context)
+                    delivery = round(began - w.finished_at, 3) if w.finished_at is not None else None
+                    timings.record("total", name_of(fn), end - asked, gui=round(end - began, 3),
+                                   cluster=self.context, job_id=w.job_id, delivery=delivery)
                     return
                 cb(*a)
 
