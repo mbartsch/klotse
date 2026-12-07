@@ -69,3 +69,29 @@ def test_all_clusters_can_detach_and_reattach(qtbot):
     detached = window._all_clusters_detached
     detached.close()
     qtbot.waitUntil(lambda: window.clusters.indexOf(window.cluster_overview) >= 0)
+
+
+def test_all_clusters_shows_usage_version_and_problems_861(qtbot):
+    page = ClusterOverview()
+    qtbot.addWidget(page)
+    metered, plain = FakeWorkspace(), FakeWorkspace()
+    page.set_workspaces({"prod": metered, "lab": plain})
+    nodes = [SimpleNamespace(version="v1.30.4", cpu=2.0, memory=8.0), SimpleNamespace(version="v1.9.1", cpu=2.0, memory=8.0)]
+    data = overview(failed=2, warnings=5)
+    data["nodes"] = nodes
+    data["counts"]["usage"] = {"cpu": (1.0, 4.0), "memory": (4.0, 16.0)}
+    metered.overview_updated.emit(data)
+    bare = overview()
+    bare["nodes"] = nodes[:1]
+    plain.overview_updated.emit(bare)
+
+    column = {name: index for index, name in enumerate(ClusterOverview.HEADERS)}
+    assert page.table.item(0, column["CPU"]).text() == "1.0 / 4.0 cores (25%)"
+    assert page.table.item(0, column["Memory"]).text() == "4.0 / 16.0 GiB (25%)"
+    assert page.table.item(0, column["Version"]).text() == "v1.9.1 – v1.30.4"  # numeric order, not text order
+    assert page.table.item(0, column["Failing pods"]).text() == "2"
+    assert page.table.item(0, column["Warning events"]).text() == "5"
+    assert page.table.item(1, column["CPU"]).text() == "2.0 cores"  # no metrics-server: allocatable only
+    assert page.table.item(1, column["Version"]).text() == "v1.30.4"
+    page.table.selectRow(0)
+    assert "Kubernetes v1.9.1 – v1.30.4" in page.detail_text.text()
