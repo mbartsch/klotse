@@ -40,6 +40,7 @@ from .preferences import DebugSettings, KubeconfigSettings, PreferencesDialog
 from .cloud_clusters_dialog import CloudClustersDialog
 from ..k8s.cloud_clusters import CloudError, default_generated_path, main_kubeconfig_path, remove_contexts
 from .big_clusters import NOTICE_TEXT, BigClusters
+from .refresh_policy import ClusterAutoRefresh
 from .multi_cluster import MultiClusterDialog
 from .palette import Entry
 from .palette_dialog import PaletteDialog
@@ -140,6 +141,8 @@ class MainWindow(QMainWindow):
         self.kubeconfig_settings = KubeconfigSettings(self.label_settings.store, parent=self)
         self.proxy_settings = ProxySettings(self.label_settings.store)  # Preferences > Network: used when a kubeconfig names no proxy-url
         self.apply_app_proxy()
+        self.auto_refresh_choices = ClusterAutoRefresh(self.label_settings.store)  # each cluster's Auto-refresh and the global pause
+        self._global_auto_paused = self.auto_refresh_choices.paused()
         self.big_clusters = BigClusters(self.label_settings.store)  # clusters read in the lighter big-cluster way
         self.context_files = {}  # context name -> kubeconfig file it came from (None = default); see _load_contexts
         self.read_only_clusters = ReadOnlyClusters(self.label_settings.store)  # contexts marked read-only, kept across starts
@@ -880,6 +883,7 @@ class MainWindow(QMainWindow):
                               terminal_settings=self.terminal_settings, plugins=self.plugins, audit_log=self.audit_log)
         self.workspaces[ctx] = ws
         ws.display_name = self.aliases.display(ctx)  # the analysis windows name the cluster by its alias (#499)
+        self._remember_auto_refresh(ws)
         self._apply_global_auto_pause(ws)
         ws.detail.set_show_managed_fields(self.managed_fields_action.isChecked())
         self.managed_fields_action.toggled.connect(ws.detail.set_show_managed_fields)
@@ -1020,8 +1024,31 @@ class MainWindow(QMainWindow):
             self._global_auto_paused = True
             for workspace in self.workspaces.values():
                 workspace.set_global_auto_paused(True)
+            self._save_auto_refresh_pause(True)
         elif self._global_auto_paused:
             self._restore_global_auto_refresh()
+
+    def _remember_auto_refresh(self, workspace):
+        """Give a newly opened cluster its saved Auto-refresh choice, and save each choice the user makes from now on."""
+        saved = self.auto_refresh_choices.interval(workspace.context)
+        if saved is not None:
+            workspace.apply_auto_refresh_state(bool(saved), saved or workspace._auto_ms)
+        workspace.auto_action.toggled.connect(lambda _on, w=workspace: self._save_auto_refresh(w))
+        workspace.auto_interval.currentIndexChanged.connect(lambda _index, w=workspace: self._save_auto_refresh(w))
+
+    def _save_auto_refresh(self, workspace):
+        if self._global_auto_paused:
+            return  # the pause is saved on its own; each cluster keeps the choice it had before it
+        try:
+            self.auto_refresh_choices.set_interval(workspace.context, workspace._auto_ms if workspace.auto_action.isChecked() else 0)
+        except OSError as error:
+            self.status_line.show_result(str(error))
+
+    def _save_auto_refresh_pause(self, paused):
+        try:
+            self.auto_refresh_choices.set_paused(paused)
+        except OSError as error:
+            self.status_line.show_result(str(error))
 
     def _apply_global_auto_pause(self, workspace):
         """Keep clusters opened during a global pause stopped and include them in the resume snapshot."""
@@ -1041,6 +1068,8 @@ class MainWindow(QMainWindow):
         for context, workspace in self.workspaces.items():
             enabled, interval = snapshot.get(context, (True, workspace._auto_ms))
             workspace.apply_auto_refresh_state(enabled, interval)
+            self._save_auto_refresh(workspace)
+        self._save_auto_refresh_pause(False)
         blocker = QSignalBlocker(self.pause_auto_refresh_all_action)
         self.pause_auto_refresh_all_action.setChecked(False)
         del blocker
@@ -1052,6 +1081,8 @@ class MainWindow(QMainWindow):
         for context, workspace in self.workspaces.items():
             _was_enabled, interval = snapshot.get(context, (True, workspace._auto_ms))
             workspace.apply_auto_refresh_state(True, interval)
+            self._save_auto_refresh(workspace)
+        self._save_auto_refresh_pause(False)
         blocker = QSignalBlocker(self.pause_auto_refresh_all_action)
         self.pause_auto_refresh_all_action.setChecked(False)
         del blocker

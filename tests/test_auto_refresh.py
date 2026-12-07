@@ -236,3 +236,49 @@ def test_right_clicking_the_toolbar_cannot_remove_it_but_the_panes_can_still_be_
     assert not ws.detail_dock.isVisible()
     ws.detail_dock.toggleViewAction().trigger()
     assert ws.detail_dock.isVisible()
+
+
+def open_saved(window, qtbot, context):
+    """Open `context` in `window` the way MainWindow.open does: saved choice first, then a global pause if one is on."""
+    workspace, _ = make_ws(qtbot)
+    workspace._ready = True
+    add_workspace(window, workspace, context)
+    window._remember_auto_refresh(workspace)
+    window._apply_global_auto_pause(workspace)
+    return workspace
+
+
+def test_each_clusters_auto_refresh_choice_is_kept_across_restarts(qtbot, tmp_path):
+    window = make_window(qtbot, tmp_path)
+    off, slow = open_saved(window, qtbot, "off"), open_saved(window, qtbot, "slow")
+    untouched = open_saved(window, qtbot, "untouched")
+    off.auto_interval.setCurrentIndex(off.auto_interval.findData(0))
+    slow.auto_interval.setCurrentIndex(slow.auto_interval.findData(60_000))
+    assert untouched.auto_action.isChecked()
+
+    again = make_window(qtbot, tmp_path)  # a restart: a new window on the same settings file
+    off, slow, untouched = (open_saved(again, qtbot, name) for name in ("off", "slow", "untouched"))
+    assert not off.auto_action.isChecked() and not off._auto_timer.isActive()
+    assert off.auto_interval.currentData() == 0
+    assert slow.auto_action.isChecked() and slow._auto_timer.interval() == 60_000
+    assert untouched.auto_action.isChecked() and untouched._auto_ms == 10_000
+
+
+def test_the_global_pause_is_kept_across_restarts_and_resume_returns_each_clusters_own_choice(qtbot, tmp_path):
+    window = make_window(qtbot, tmp_path)
+    slow, off = open_saved(window, qtbot, "slow"), open_saved(window, qtbot, "off")
+    slow.auto_interval.setCurrentIndex(slow.auto_interval.findData(30_000))
+    off.auto_interval.setCurrentIndex(off.auto_interval.findData(0))
+    window.pause_auto_refresh_all_action.trigger()
+
+    again = make_window(qtbot, tmp_path)
+    assert again._global_auto_paused
+    slow, off = open_saved(again, qtbot, "slow"), open_saved(again, qtbot, "off")
+    assert not slow.auto_action.isChecked() and not slow.auto_interval.isEnabled()
+    again._restore_global_auto_refresh()  # the pause did not overwrite the choices saved before it
+    assert slow.auto_action.isChecked() and slow._auto_timer.interval() == 30_000
+    assert not off.auto_action.isChecked()
+
+    third = make_window(qtbot, tmp_path)  # and the resume is saved too
+    assert not third._global_auto_paused
+    assert open_saved(third, qtbot, "slow")._auto_ms == 30_000
