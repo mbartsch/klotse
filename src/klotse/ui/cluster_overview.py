@@ -1,5 +1,6 @@
 """The optional fleet-level overview for open clusters."""
 
+import re
 from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
@@ -17,7 +18,8 @@ class ClusterOverview(QWidget):
     refresh_requested = Signal(str)
     refresh_all_requested = Signal()
 
-    HEADERS = ("Cluster", "State", "Nodes ready / total", "Pods running / pending", "Issues", "Updated")
+    HEADERS = ("Cluster", "State", "Nodes ready / total", "Pods running / pending", "CPU", "Memory", "Version",
+               "Failing pods", "Warning events", "Updated")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -160,6 +162,9 @@ class ClusterOverview(QWidget):
             "pending": int(counts.get("pending", 0) or 0),
             "failed": int(counts.get("failed", 0) or 0),
             "warnings": int(counts.get("warnings", 0) or 0),
+            "cpu": _usage(counts, "cpu", data, "cores", 1),
+            "memory": _usage(counts, "memory", data, "GiB", 1),
+            "version": _versions((data or {}).get("nodes") or ()),
         }
         values = self._rows[context]
         attention = values["failed"] or values["warnings"] or values["pending"] or values["nodes_ready"] < values["nodes"]
@@ -176,11 +181,12 @@ class ClusterOverview(QWidget):
             values = self._rows.get(context, {})
             name = self._names.get(context, context)
             state = self._states.get(context, "Loading")
-            issues = values.get("failed", 0) + values.get("warnings", 0)
             cells = (name, state,
                      f"{values.get('nodes_ready', 0)} / {values.get('nodes', 0)}" if values else "—",
                      f"{values.get('running', 0)} / {values.get('pending', 0)}" if values else "—",
-                     str(issues) if values else "—", self._updated.get(context, "—"))
+                     values.get("cpu") or "—", values.get("memory") or "—", values.get("version") or "—",
+                     str(values.get("failed", 0)) if values else "—", str(values.get("warnings", 0)) if values else "—",
+                     self._updated.get(context, "—"))
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.UserRole, context)
@@ -226,7 +232,9 @@ class ClusterOverview(QWidget):
         self.detail_title.setText(name)
         self.detail_text.setText(f"{values.get('nodes_ready', 0)} of {values.get('nodes', 0)} nodes ready  ·  "
                                  f"{values.get('running', 0)} running / {values.get('pending', 0)} pending pods  ·  "
-                                 f"{values.get('failed', 0)} failed pods  ·  {values.get('warnings', 0)} warning events")
+                                 f"{values.get('failed', 0)} failed pods  ·  {values.get('warnings', 0)} warning events  ·  "
+                                 f"CPU {values.get('cpu') or '—'}  ·  memory {values.get('memory') or '—'}  ·  "
+                                 f"Kubernetes {values.get('version') or '—'}")
         self.open_button.setEnabled(context in self._workspaces)
         self.refresh_cluster_button.setEnabled(context in self._workspaces)
 
@@ -244,3 +252,23 @@ class ClusterOverview(QWidget):
         context = self._selected_context()
         if context:
             self.refresh_requested.emit(context)
+
+
+def _usage(counts, key, data, unit, digits):
+    """'used / allocatable unit (n%)' when metrics-server answered, else the nodes' allocatable total, else ''."""
+    pair = (counts.get("usage") or {}).get(key)
+    if pair and pair[1]:
+        used, total = pair
+        return f"{used:.{digits}f} / {total:.{digits}f} {unit} ({used / total:.0%})"
+    nodes = (data or {}).get("nodes") or ()
+    total = sum(getattr(n, key, 0) or 0 for n in nodes)
+    return f"{total:.{digits}f} {unit}" if total else ""
+
+
+def _versions(nodes):
+    """The nodes' kubelet versions: one version, or the lowest–highest range when they differ."""
+    found = sorted({n.version for n in nodes if getattr(n, "version", "")},
+                   key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+    if not found:
+        return ""
+    return found[0] if len(found) == 1 else f"{found[0]} – {found[-1]}"
