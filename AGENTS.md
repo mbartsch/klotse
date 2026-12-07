@@ -80,6 +80,7 @@ git diff --check
 - Pending, not merged at the time of writing: main menu grouping (#232), actionable load states (#234), manifest filter paths (#215; described above), optional All Clusters overview implementation (#531).
 
 - #861: the All clusters table adds CPU, Memory (used / allocatable with metrics-server), Version (nodes' kubelet versions, numeric range) and separate Failing pods / Warning events columns, all from `overview_updated` data; no extra API reads.
+- #862: All clusters has a Table/Cards toggle (`ClusterOverview.set_layout`, saved in the label-settings store as `all_clusters/layout`). Cards are rebuilt from `_cells` (the table row texts) after each filter; the table's selection stays the single source of selection, so the detail strip and Open/Refresh work the same in both layouts.
 
 - #829 (workload-navigation): resource row menus and Details offer Go to the immediate workload controller and Show owned children. Row menus group Go to the controller, node and namespace between the same separators. Workspace tabs pin the source namespace. The service matches owner references and UIDs, with a named read upward and a paginated child list downward.
 
