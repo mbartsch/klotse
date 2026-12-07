@@ -74,3 +74,60 @@ class RefreshSettings:
             self._write(previous)
             raise OSError(f"Could not save the refresh setting to {self.store.fileName()}")
         self._cache = updated
+
+
+class ClusterAutoRefresh:
+    """Each cluster's toolbar Auto-refresh choice (the interval in ms, 0 for Off) and the "off for all clusters" pause, kept
+    between starts. The pause is a separate key, so pausing never overwrites a cluster's own choice:
+
+        [auto_refresh]
+        ctx.0=prod
+        ms.0=0
+        [auto_refresh_paused]
+        on=true
+    """
+
+    GROUP = "auto_refresh"
+    PAUSED = "auto_refresh_paused/on"
+
+    def __init__(self, settings):
+        self.store = settings
+
+    def _entries(self):
+        self.store.beginGroup(self.GROUP)
+        try:
+            numbers = sorted(int(k[4:]) for k in self.store.childKeys() if k.startswith("ctx.") and k[4:].isdigit())
+            found = {}
+            for n in numbers:
+                context, ms = self.store.value(f"ctx.{n}"), str(self.store.value(f"ms.{n}", ""))
+                if context and ms.isdigit():
+                    found[str(context)] = int(ms)
+            return found
+        finally:
+            self.store.endGroup()
+
+    def interval(self, context):
+        """The saved interval for `context` (0 for Off), or None when the user never chose one."""
+        return self._entries().get(context)
+
+    def _sync(self):
+        self.store.sync()
+        if self.store.status() != QSettings.NoError:
+            raise OSError(f"Could not save the auto-refresh setting to {self.store.fileName()}")
+
+    def set_interval(self, context, ms):
+        """Remember `ms` (0 for Off) for `context`. Raises OSError when the settings file cannot be written."""
+        entries = self._entries()
+        entries[context] = int(ms)
+        self.store.remove(self.GROUP)  # start from nothing so a shorter list leaves no stale entries
+        for number, (name, value) in enumerate(entries.items()):
+            self.store.setValue(f"{self.GROUP}/ctx.{number}", name)
+            self.store.setValue(f"{self.GROUP}/ms.{number}", value)
+        self._sync()
+
+    def paused(self):
+        return str(self.store.value(self.PAUSED, "false")).lower() == "true"
+
+    def set_paused(self, paused):
+        self.store.setValue(self.PAUSED, "true" if paused else "false")
+        self._sync()

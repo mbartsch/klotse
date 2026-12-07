@@ -82,6 +82,8 @@ git diff --check
 - #861: the All clusters table adds CPU, Memory (used / allocatable with metrics-server), Version (nodes' kubelet versions, numeric range) and separate Failing pods / Warning events columns, all from `overview_updated` data; no extra API reads.
 - #862: All clusters has a Table/Cards toggle (`ClusterOverview.set_layout`, saved in the label-settings store as `all_clusters/layout`). Cards are rebuilt from `_cells` (the table row texts) after each filter; the table's selection stays the single source of selection, so the detail strip and Open/Refresh work the same in both layouts.
 
+- #866: each cluster's toolbar Auto-refresh choice (`[auto_refresh]` ctx/ms pairs, 0 = Off) and the global pause (`auto_refresh_paused/on`) are saved by `refresh_policy.ClusterAutoRefresh`. `MainWindow._remember_auto_refresh` restores a cluster's choice when it opens (before `_apply_global_auto_pause`) and saves later changes; nothing is saved while paused, so Restore returns each cluster's own choice.
+
 - #829 (workload-navigation): resource row menus and Details offer Go to the immediate workload controller and Show owned children. Row menus group Go to the controller, node and namespace between the same separators. Workspace tabs pin the source namespace. The service matches owner references and UIDs, with a named read upward and a paginated child list downward.
 
 - #825: `Navigator.select_view` on a collapsed cluster selects only the cluster row (`_select_quietly`: auto-scroll off, so QTreeView does not expand parents) and remembers the view in `_shown_views`; `_on_expanded` highlights it when the selected cluster is expanded. `MainWindow._on_cluster_changed` brings a collapsed cluster's Overview to the front.
