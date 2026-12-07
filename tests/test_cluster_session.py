@@ -185,3 +185,50 @@ def test_a_namespace_that_no_longer_exists_falls_back_and_all_namespaces_is_kept
     a, b = win.workspaces["a"], win.workspaces["b"]
     qtbot.waitUntil(lambda: a._opened_default and b._opened_default and not a._loading and not b._loading, timeout=5000)
     assert a.namespace() == "default" and b.namespace() == "All namespaces"
+
+
+def test_restored_views_wait_for_connection(qtbot, tmp_path):
+    from threading import Event
+
+    from klotse.ui.refresh_policy import ClusterAutoRefresh
+
+    connecting = Event()
+    release = Event()
+    queried = Event()
+    early = Event()
+    nodes = Event()
+
+    class SlowConnection(FakeService):
+        def connect(self, context, variables=None):
+            connecting.set()
+            release.wait(timeout=5)
+            self.connected = True
+
+        def overview_cluster(self):
+            if not getattr(self, "connected", False):
+                early.set()
+            queried.set()
+            return super().overview_cluster()
+
+        def list_nodes(self):
+            nodes.set()
+            return super().list_nodes()
+
+    ClusterSession(store(tmp_path)).remember(["ctx"], "ctx", views={"ctx": ["overview", "nodes"]})
+    ClusterAutoRefresh(store(tmp_path)).set_paused(True)
+    win = window(qtbot, tmp_path, SlowConnection)
+    try:
+        win.restore_clusters()
+        ws = win.workspaces["ctx"]
+        qtbot.waitUntil(connecting.is_set)
+        assert not ws._loading
+        assert not early.is_set()
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: ws._ready and not ws._loading)
+    assert queried.is_set() and not early.is_set()
+    assert not nodes.is_set()
+    ws.tabs.setCurrentWidget(ws.node_table)
+    qtbot.waitUntil(lambda: nodes.is_set() and not ws._loading)
+    assert ws.node_table.model.rowCount() == 1
+    assert not ws.auto_action.isChecked()

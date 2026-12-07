@@ -1027,14 +1027,18 @@ class ClusterWorkspace(QMainWindow):
             self.view_opened.emit(widget.view_key)
             self._sync_ns_selector()
             self._sync_details_to_tab(widget)
-            if not self._opening:  # a tab that comes to the front is stale, reload it
-                self.load_foreground()
+            if not self._opening:
+                key = widget.view_key
+                if self._ready and key in self.loaders and key not in self._last_load:
+                    self.load_view(key)  # a restored tab needs its first load even when auto-refresh is off
+                else:
+                    self.load_foreground()
             self._sync_watch()
         else:
             self.detail.clear_row()
             self._fit_details_to_tab(empty=True)
 
-    def open_view(self, key, *, reload=False):
+    def open_view(self, key, *, reload=False, load=True):
         if key.startswith("crd-group:") and key not in self.views:  # a navigator sub item: its tab is made on first use
             self.open_crd_group(key.partition(":")[2])
             return
@@ -1043,7 +1047,7 @@ class ClusterWorkspace(QMainWindow):
             self._show_view(key)
         finally:
             self._opening = False
-        if reload or not (self.is_manual(key) and key in self._last_load and not self._stale_scope(key)):
+        if load and (reload or not (self.is_manual(key) and key in self._last_load and not self._stale_scope(key))):
             self.load_view(key)
 
     def static_view_keys(self):
