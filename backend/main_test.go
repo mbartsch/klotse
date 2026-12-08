@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,10 +68,10 @@ func TestHandlePagesAndDropsClientAfterFailure(t *testing.T) {
 	req := request{Version: protocol, ID: 1, Kubeconfig: kubeconfig, Context: "fake", PageSize: 1}
 
 	out := handle(context.Background(), req)
-	if out.Error != "" || out.Summary == nil {
+	s, ok := out.Result.(*summary)
+	if out.Error != "" || !ok {
 		t.Fatalf("handle: %+v", out)
 	}
-	s := out.Summary
 	if s.Pages != 2 || s.Counts["pods"] != 3 || s.Counts["running"] != 1 || s.Counts["pending"] != 1 ||
 		s.Namespaces["y"] != 2 || s.Nodes["n1"] != 2 || len(s.Problems["pending"]) != 1 {
 		t.Fatalf("summary: %+v", s)
@@ -97,5 +98,31 @@ func TestClientKeyIgnoresExecEnvOrder(t *testing.T) {
 	}
 	if clientKey(a) == clientKey(request{Context: "c"}) {
 		t.Fatal("different environment, same key")
+	}
+}
+
+func TestNewestKeepsPythonOrderAndTies(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var h newest
+	// same sequence as Python keep_newest gives [3 2 1]: a newer event evicts the oldest, an older one is dropped
+	for i, at := range []time.Time{base, base, base, base.Add(time.Second), base.Add(-time.Second)} {
+		h.offer(3, kept{at, i, core.Event{ObjectMeta: meta.ObjectMeta{Name: fmt.Sprint(i)}}})
+	}
+	var names []string
+	for _, event := range h.sorted() {
+		names = append(names, event.Name)
+	}
+	if got := fmt.Sprint(names); got != "[3 2 1]" {
+		t.Fatalf("kept %s, want [3 2 1]", got)
+	}
+}
+
+func TestEventTimeFallsBack(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got := eventTime(&core.Event{EventTime: meta.NewMicroTime(at)}); !got.Equal(at) {
+		t.Fatalf("eventTime = %v", got)
+	}
+	if got := eventTime(&core.Event{}); !got.IsZero() {
+		t.Fatalf("eventTime of an empty event = %v", got)
 	}
 }
