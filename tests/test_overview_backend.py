@@ -137,6 +137,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     }]},
                     "spec": {"selector": {}, "replicas": 1}, "status": {"replicas": 1},
                 }]}
+            elif path.path == "/apis/apps/v1/namespaces/demo/deployments/web":
+                payload = {"metadata": {"name": "web", "namespace": "demo"},
+                           "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}},
+                                    "template": {"spec": {"containers": [{"name": "app"}]}}},
+                           "status": {"replicas": 2, "readyReplicas": 1}}
             elif path.path.startswith(("/apis/apps/v1/namespaces/demo/", "/apis/batch/v1/namespaces/demo/")):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"}, "items": [{}] if second else [{}, {}]}
@@ -300,6 +305,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 rows = service.list_custom_objects("example.test", "v1", "widgets", True, "demo",
                                                    label_selector="team=one", field_selector="metadata.namespace=demo")
                 assert [row.name for row in rows] == ["first", "second"]
+                patch.setattr(service._apps, "read_namespaced_deployment", unexpected_custom_list)
+                patch.setattr(service._core, "list_namespaced_pod", unexpected_custom_list)
+                patch.setattr(service._core, "list_namespaced_event", unexpected_custom_list)
+                snapshot = service.scale_status("Deployment", "web", "demo")
+                assert {item["name"] for item in snapshot["pods"]} == {"wait", "bad", "done"}
                 from klotse.k8s.workload_navigation import Identity
                 patch.setitem(service._apis, "apps", service._apps)
                 patch.setattr(service._apps, "list_namespaced_replica_set", unexpected_custom_list)

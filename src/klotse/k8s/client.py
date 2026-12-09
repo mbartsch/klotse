@@ -2462,7 +2462,7 @@ class KubeService:
         apps = self._apps
         read = {"Deployment": apps.read_namespaced_deployment, "ReplicaSet": apps.read_namespaced_replica_set,
                 "StatefulSet": apps.read_namespaced_stateful_set}[kind]
-        obj = read(name, namespace, _request_timeout=15)
+        obj = self._read_typed_object("apps", kind.lower() + "s", kind, name, namespace, read)
         st = obj.status
         # matchLabels and matchExpressions both select the pods (#654): an expression-only selector used to select none
         sel = obj.spec.selector
@@ -2471,7 +2471,12 @@ class KubeService:
             "matchExpressions": [{"key": e.key, "operator": e.operator, "values": list(e.values or [])}
                                  for e in (sel.match_expressions or [])] if sel else [],
         })
-        items = self._core.list_namespaced_pod(namespace, label_selector=selector, _request_timeout=15).items if selector else []
+        items = []
+        if selector:
+            options = {"label_selector": selector}
+            items = self._go_typed_list("", "v1", "pods", "V1PodList", namespace, options)
+            if items is None:
+                items = self._core.list_namespaced_pod(namespace, _request_timeout=15, **options).items
         pods = []
         for p in items:
             row = map_pod(p)
@@ -2488,7 +2493,11 @@ class KubeService:
         names = {p["name"] for p in pods} | {name}
         warnings = []
         try:  # events are best effort; a failure here must not break the monitor
-            evs = self._core.list_namespaced_event(namespace, field_selector="type=Warning", _request_timeout=15).items
+            options = {"field_selector": "type=Warning"}
+            model = "CoreV1EventList" if hasattr(client, "CoreV1EventList") else "V1EventList"
+            evs = self._go_typed_list("", "v1", "events", model, namespace, options)
+            if evs is None:
+                evs = self._core.list_namespaced_event(namespace, _request_timeout=15, **options).items
             evs = [e for e in evs if e.involved_object and e.involved_object.name in names]
             evs.sort(key=lambda e: e.last_timestamp or e.event_time or e.metadata.creation_timestamp, reverse=True)
             warnings = [f"{e.involved_object.name}: {e.reason}: {(e.message or '')[:160]}" for e in evs[:5]]
