@@ -898,6 +898,14 @@ class KubeService:
                                               batch.read_namespaced_cron_job, timeout=None))
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d%H%M%S")
         body = self.manual_job_body(cronjob, stamp)
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            # The deterministic Job name prevents duplicate creation if the request outcome is ambiguous.
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:cronjob.run", cluster=self._overview_context, wait=wait):
+                backend.create_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                        "Job", namespace, body)
+            return body["metadata"]["name"]
         batch.create_namespaced_job(namespace, body)
         return body["metadata"]["name"]
 
