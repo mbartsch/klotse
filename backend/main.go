@@ -21,6 +21,7 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
@@ -49,6 +50,7 @@ type request struct {
 	Previous                        bool
 	ResourceVersion                 string
 	TimeoutSeconds                  int64
+	Unschedulable                   bool
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -706,6 +708,11 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
+	case "node-cordon":
+		if len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
+			out.Error = "Invalid node name for Go patch"
+			return out
+		}
 	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -820,6 +827,18 @@ func handle(ctx context.Context, req request) response {
 		out.Object, err = readAuthorizationReview(ctx, client, req, clientTimeout)
 		if err != nil {
 			setAPIError(&out, err, "Go authorization review failed")
+		}
+		return out
+	}
+	if req.Resource == "node-cordon" {
+		patch, marshalErr := json.Marshal(map[string]any{"spec": map[string]bool{"unschedulable": req.Unschedulable}})
+		if marshalErr != nil {
+			out.Error = "Could not encode node patch"
+			return out
+		}
+		_, err = client.Nodes().Patch(ctx, req.Name, types.MergePatchType, patch, meta.PatchOptions{})
+		if err != nil {
+			setAPIError(&out, err, "Go could not patch the node")
 		}
 		return out
 	}

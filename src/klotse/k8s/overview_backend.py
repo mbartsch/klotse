@@ -132,6 +132,10 @@ class OverviewBackend:
     def nodes(self, kubeconfig, context, page_size, exec_env):
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="nodes")["nodes"]
 
+    def cordon_node(self, kubeconfig, context, exec_env, name, unschedulable):
+        self._request(kubeconfig, context, None, 1, exec_env, resource="node-cordon",
+                       name=name, unschedulable=unschedulable)
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

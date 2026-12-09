@@ -1295,6 +1295,18 @@ class KubeService:
 
     @mutating
     def cordon_node(self, name, unschedulable):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:node.cordon", cluster=self._overview_context, wait=wait):
+                    backend.cordon_node(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                        name, unschedulable)
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         self._core.patch_node(name, {"spec": {"unschedulable": unschedulable}}, _request_timeout=15)
 
     @mutating
