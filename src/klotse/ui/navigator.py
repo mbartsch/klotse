@@ -85,6 +85,7 @@ class Navigator(QTreeWidget):
     view_requested = Signal(str, str)  # context name, view key
     connect_requested = Signal(str)
     disconnect_requested = Signal(str)
+    disconnect_all_requested = Signal()
     cancel_retry_requested = Signal(str)
     reconnect_requested = Signal(str)
     plugin_settings_requested = Signal(str, str)  # plugin id, context name: a plugin's settings for that cluster
@@ -119,6 +120,7 @@ class Navigator(QTreeWidget):
         self._hover = QModelIndex()
         self.setHeaderHidden(True)
         self.setSelectionMode(QTreeWidget.ExtendedSelection)
+        self._opening_cluster_row = False
         self.setIndentation(12)
         self.setUniformRowHeights(False)
         self._clusters = {}
@@ -512,6 +514,8 @@ class Navigator(QTreeWidget):
             item.takeChildren()
 
     def select_cluster(self, name):
+        if self._opening_cluster_row or len(self.selectedItems()) > 1:
+            return
         item = self._clusters.get(name)
         if item is not None:
             self._select_quietly(item)
@@ -564,6 +568,8 @@ class Navigator(QTreeWidget):
         item = self._clusters.get(name)
         if item:
             self._shown_views[name] = key
+            if self._opening_cluster_row or len(self.selectedItems()) > 1:
+                return
             if not item.isExpanded():  # a collapsed cluster stays collapsed: only its own row is selected (#825)
                 self._select_quietly(item)
                 return
@@ -597,6 +603,9 @@ class Navigator(QTreeWidget):
                 menu.addAction("Turn auto-refresh off for all connected clusters", lambda: self.auto_refresh_requested.emit("pause"))
                 menu.addAction("Turn auto-refresh on for all connected clusters", lambda: self.auto_refresh_requested.emit("enable"))
                 menu.addAction("Restore each cluster's previous auto-refresh", lambda: self.auto_refresh_requested.emit("restore"))
+                menu.addSeparator()
+                disconnect_all = menu.addAction("Disconnect all clusters", self.disconnect_all_requested.emit)
+                disconnect_all.setEnabled(item.childCount() > 0 or any(self.retry_pending(name) for name in self._order))
                 menu.addSeparator()
             menu.addAction("Collapse clusters (show only the cluster list)", self.collapse_clusters)
             menu.addAction("Expand clusters", self.expand_clusters)
@@ -787,7 +796,14 @@ class Navigator(QTreeWidget):
     def _on_click(self, item, _col):
         kind = item.data(0, self.ROLE_KIND)
         if kind == "cluster" and self._states.get(item.data(0, self.ROLE_KEY)) in ACTIVE_STATES:
-            self.context_clicked.emit(item.data(0, self.ROLE_KEY))  # a connected cluster: bring its tab to the front
+            if not item.isSelected() or len(self.selectedItems()) > 1:
+                return
+            # Bring the tab forward without replacing the row the next Ctrl/Shift-click extends.
+            self._opening_cluster_row = True
+            try:
+                self.context_clicked.emit(item.data(0, self.ROLE_KEY))
+            finally:
+                self._opening_cluster_row = False
         elif kind == "view":
             cluster = self._cluster_of(item)  # views live under groups under the cluster item
             self.view_requested.emit(cluster.data(0, self.ROLE_KEY), item.data(0, self.ROLE_KEY))

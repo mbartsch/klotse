@@ -935,6 +935,7 @@ def test_navigator_headers_are_inert_and_menu_actions(qtbot):
     assert nav._cluster_of(group.child(0)) is nav.cluster_item("a") and nav._cluster_of(nav.topLevelItem(0)) is None
     nav._on_click(group.child(0), 0)
     assert clicks == [("a", "workloads")]
+    nav.cluster_item("a").setSelected(True)
     nav._on_click(nav.cluster_item("a"), 0)
     assert clicks == [("a", "workloads"), "a"]  # a connected cluster is brought to the front; it never starts a connection
 
@@ -1009,6 +1010,59 @@ def test_disconnect_reconnect_via_navigator(qtbot):
     qtbot.waitUntil(lambda: win.nav.state("a") == "connected" and win.nav.cluster_item("a").childCount() > 0, timeout=5000)
     win.nav.connect_requested.emit("b")  # menu "Connect" on a disconnected cluster
     assert sorted(win.workspaces) == ["a", "b"]
+
+
+def test_connected_cluster_clicks_preserve_multi_selection(qtbot):
+    from PySide6.QtCore import Qt
+
+    win = MainWindow(MultiService)
+    qtbot.addWidget(win)
+    win.show()
+    for ctx in ("a", "b"):
+        win.open_cluster(ctx)
+        qtbot.waitUntil(lambda: win.nav.state(ctx) == "connected", timeout=5000)
+    win._set_global_auto_paused(True)
+    nav = win.nav
+    a, b = nav.cluster_item("a"), nav.cluster_item("b")
+    a.setExpanded(True)
+    b.setExpanded(False)
+    nav.scrollToItem(a)
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(a).center())
+    assert win.clusters.currentWidget() is win.workspace("a")
+    assert nav.selectedItems() == [a]
+    nav.scrollToItem(b)
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, Qt.ControlModifier, pos=nav.visualItemRect(b).center())
+    assert nav.selectedItems() == [a, b]
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(b).center())
+    nav.scrollToItem(a)
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, Qt.ShiftModifier, pos=nav.visualItemRect(a).center())
+    assert a.isSelected() and b.isSelected()
+
+
+def test_disconnect_all_from_connected_header(qtbot, monkeypatch):
+    from PySide6.QtCore import QTimer
+
+    win = MainWindow(MultiService)
+    qtbot.addWidget(win)
+    menu = win.nav.menu_for(win.nav.topLevelItem(0))
+    assert not next(action for action in menu.actions() if action.text() == "Disconnect all clusters").isEnabled()
+    for ctx in ("a", "b"):
+        win.open_cluster(ctx)
+        qtbot.waitUntil(lambda: win.nav.state(ctx) == "connected", timeout=5000)
+    retry = QTimer(win)
+    retry.start(60000)
+    win._connection_retries["bad"] = (retry, 0)
+    menu = win.nav.menu_for(win.nav.topLevelItem(0))
+    disconnect = next(action for action in menu.actions() if action.text() == "Disconnect all clusters")
+
+    monkeypatch.setattr(win, "_confirm_stop_work", lambda ws, _: ws.context != "b")
+    disconnect.trigger()
+    assert set(win.workspaces) == {"a", "b"} and retry.isActive()
+
+    monkeypatch.setattr(win, "_confirm_stop_work", lambda *_: True)
+    disconnect.trigger()
+    assert not win.workspaces and not win._connection_retries
+    assert win.nav.state("a") == win.nav.state("b") == "idle"
 
 
 def test_disconnect_while_connecting_drops_late_result(qtbot):

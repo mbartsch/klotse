@@ -470,6 +470,7 @@ class MainWindow(QMainWindow):
         self.nav.context_clicked.connect(self.open_cluster)
         self.nav.connect_requested.connect(self.open_cluster)
         self.nav.disconnect_requested.connect(self._disconnect_clicked)
+        self.nav.disconnect_all_requested.connect(self._disconnect_all_clusters)
         self.nav.cancel_retry_requested.connect(self._cancel_background_connection)
         self.nav.retry_pending = lambda ctx: ctx in self._connection_retries
         self.nav.reconnect_requested.connect(self.reconnect_cluster)
@@ -1873,6 +1874,15 @@ class MainWindow(QMainWindow):
         if ws is not None and not self._confirm_stop_work(ws, "disconnect"):
             return
         self._discard(ctx)
+
+    def _disconnect_all_clusters(self):
+        contexts = tuple(self.workspaces | self._connection_retries)
+        for ctx in contexts:
+            ws = self.workspaces.get(ctx)
+            if ws is not None and not self._confirm_stop_work(ws, "disconnect"):
+                return
+        for ctx in contexts:
+            self._discard(ctx)
 
     def _close_cluster_tab(self, index):
         ws = self.clusters.widget(index)
