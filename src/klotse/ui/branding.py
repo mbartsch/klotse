@@ -1,7 +1,8 @@
 import sys
+from time import monotonic
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QEventLoop, QRect, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QSplashScreen
 
@@ -57,7 +58,13 @@ def make_splash():
     splash = QSplashScreen(canvas)
     splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())
     splash.show()
-    QApplication.processEvents()  # paint it now; nothing else exists yet that could react
+    # The restore that follows blocks the GUI thread, so the splash must be on screen first: the window manager maps
+    # it asynchronously, and a single processEvents() returned before that. Nothing else exists yet that could react.
+    deadline = monotonic() + 1.0
+    while not (splash.windowHandle() and splash.windowHandle().isExposed()) and monotonic() < deadline:
+        QApplication.processEvents(QEventLoop.AllEvents, 50)
+    splash.repaint()
+    QApplication.processEvents()
     return splash
 
 
