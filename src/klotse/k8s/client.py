@@ -1916,6 +1916,17 @@ class KubeService:
                             label_selector=None, field_selector=None):
         """Instances of a custom resource: one namespace, or every namespace for a namespaced kind. `kind` lets a
         well-known resource (Karpenter's NodePool, NodeClaim) fill the extra columns it has."""
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:custom-resources", cluster=self._overview_context):
+                    items = backend.custom_resources(
+                        self.kubeconfig, self._overview_context, namespace if namespaced else None, 500,
+                        self._overview_exec_env, group, version, plural, label_selector, field_selector,
+                    )
+                return [map_custom_object(i, group=group, kind=kind) for i in items]
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
         api = self._custom
         if namespaced and namespace:
             fn, args = api.list_namespaced_custom_object, (group, version, namespace, plural)

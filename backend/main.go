@@ -30,15 +30,17 @@ const (
 )
 
 type request struct {
-	Version      int
-	ID           int
-	Kubeconfig   string
-	Context      string
-	Namespace    string
-	PageSize     int64
-	ExecEnv      map[string]string
-	Resource     string
-	WarningsOnly bool
+	Version                      int
+	ID                           int
+	Kubeconfig                   string
+	Context                      string
+	Namespace                    string
+	PageSize                     int64
+	ExecEnv                      map[string]string
+	Resource                     string
+	WarningsOnly                 bool
+	Group, APIVersion, Plural    string
+	LabelSelector, FieldSelector string
 }
 
 type summary struct {
@@ -50,16 +52,17 @@ type summary struct {
 }
 
 type response struct {
-	Version    int             `json:"version"`
-	ID         int             `json:"id"`
-	Summary    *summary        `json:"summary,omitempty"`
-	Namespaces *[]string       `json:"namespaces,omitempty"`
-	Nodes      *[]core.Node    `json:"nodes,omitempty"`
-	Events     *eventSummary   `json:"events,omitempty"`
-	Metrics    json.RawMessage `json:"metrics,omitempty"`
-	Workloads  map[string]int  `json:"workloads,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Status     int32           `json:"status,omitempty"`
+	Version    int                `json:"version"`
+	ID         int                `json:"id"`
+	Summary    *summary           `json:"summary,omitempty"`
+	Namespaces *[]string          `json:"namespaces,omitempty"`
+	Nodes      *[]core.Node       `json:"nodes,omitempty"`
+	Events     *eventSummary      `json:"events,omitempty"`
+	Metrics    json.RawMessage    `json:"metrics,omitempty"`
+	Workloads  map[string]int     `json:"workloads,omitempty"`
+	Items      *[]json.RawMessage `json:"items,omitempty"`
+	Error      string             `json:"error,omitempty"`
+	Status     int32              `json:"status,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -247,6 +250,47 @@ func workloadCounts(ctx context.Context, client *coreclient.CoreV1Client, req re
 	return counts, nil
 }
 
+func customResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
+	path := "/apis/" + req.Group + "/" + req.APIVersion
+	if req.Namespace != "" {
+		path += "/namespaces/" + req.Namespace
+	}
+	path += "/" + req.Plural
+	items := make([]json.RawMessage, 0)
+	size := 0
+	next := ""
+	for {
+		query := client.RESTClient().Get().AbsPath(path).Param("limit", strconv.FormatInt(req.PageSize, 10))
+		for key, value := range map[string]string{
+			"continue": next, "labelSelector": req.LabelSelector, "fieldSelector": req.FieldSelector,
+		} {
+			if value != "" {
+				query.Param(key, value)
+			}
+		}
+		data, err := query.DoRaw(ctx)
+		if err != nil {
+			return nil, err
+		}
+		size += len(data)
+		if size > 16<<20 {
+			return nil, errors.New("resource list exceeds the Go response limit")
+		}
+		var page struct {
+			Metadata meta.ListMeta     `json:"metadata"`
+			Items    []json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal(data, &page); err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+		next = page.Metadata.Continue
+		if next == "" {
+			return &items, nil
+		}
+	}
+}
+
 func handle(ctx context.Context, req request) response {
 	out := response{Version: protocol, ID: req.ID}
 	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
@@ -259,6 +303,12 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
+	case "custom-list":
+		if len(validation.IsDNS1123Subdomain(req.Group)) != 0 ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 {
+			out.Error = "Invalid custom resource for Go list"
+			return out
+		}
 	default:
 		out.Error = "Unknown Go overview resource"
 		return out
@@ -339,6 +389,9 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "custom-list" {
+		resource = "Custom resources"
+		out.Items, err = customResources(ctx, client, req)
 	} else if req.Resource == "workloads" {
 		resource = "Workloads"
 		out.Workloads, err = workloadCounts(ctx, client, req)

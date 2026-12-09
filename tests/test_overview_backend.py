@@ -80,6 +80,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path.startswith(("/apis/apps/v1/namespaces/demo/", "/apis/batch/v1/namespaces/demo/")):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"}, "items": [{}] if second else [{}, {}]}
+            elif path.path == "/apis/example.test/v1/namespaces/demo/widgets":
+                assert options["labelSelector"] == ["team=one"]
+                assert options["fieldSelector"] == ["metadata.namespace=demo"]
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two"},
+                           "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -139,6 +145,14 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
+            with monkeypatch.context() as patch:
+                def unexpected_custom_list(*_args, **_kwargs):
+                    pytest.fail("The Go helper should serve the custom resource list")
+
+                patch.setattr(service._custom, "list_namespaced_custom_object", unexpected_custom_list)
+                rows = service.list_custom_objects("example.test", "v1", "widgets", True, "demo",
+                                                   label_selector="team=one", field_selector="metadata.namespace=demo")
+                assert [row.name for row in rows] == ["first", "second"]
             with monkeypatch.context() as patch:
                 resource_items = service._resource_items
                 patch.setattr(service, "_resource_items", lambda key, *args, **kwargs:
