@@ -1,0 +1,46 @@
+name: Go Overview backend
+
+on:
+  push:
+    branches: [go-port]
+  pull_request:
+    branches: [go-port]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      PYTHONPATH: src
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Test and compile the Go helper
+        working-directory: backend
+        shell: bash
+        run: |
+          go test ./...
+          binary="klotse-overview-backend"
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=".exe"; fi
+          go build -o "$RUNNER_TEMP/$binary" .
+          printf 'KLOTSE_TEST_GO_BACKEND=%s/%s\n' "$RUNNER_TEMP" "$binary" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Test Python and Go together
+        run: python -m pytest -q tests/test_overview_backend.py
