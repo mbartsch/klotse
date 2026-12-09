@@ -51,6 +51,7 @@ type request struct {
 	ResourceVersion                 string
 	TimeoutSeconds                  int64
 	Unschedulable                   bool
+	Replicas                        int64
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -713,6 +714,19 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid node name for Go patch"
 			return out
 		}
+	case "resource-scale":
+		if req.Group != "apps" || req.APIVersion != "v1" ||
+			len(validation.IsDNS1123Label(req.Namespace)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 || req.Replicas < 0 {
+			out.Error = "Invalid Go scale request"
+			return out
+		}
+		switch req.Plural {
+		case "deployments", "replicasets", "statefulsets":
+		default:
+			out.Error = "Unsupported Go scale resource"
+			return out
+		}
 	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -839,6 +853,19 @@ func handle(ctx context.Context, req request) response {
 		_, err = client.Nodes().Patch(ctx, req.Name, types.MergePatchType, patch, meta.PatchOptions{})
 		if err != nil {
 			setAPIError(&out, err, "Go could not patch the node")
+		}
+		return out
+	}
+	if req.Resource == "resource-scale" {
+		patch, marshalErr := json.Marshal(map[string]any{"spec": map[string]int64{"replicas": req.Replicas}})
+		if marshalErr != nil {
+			out.Error = "Could not encode scale patch"
+			return out
+		}
+		path := resourcePath(req) + "/" + req.Name + "/scale"
+		err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).Do(ctx).Error()
+		if err != nil {
+			setAPIError(&out, err, "Go could not scale the workload")
 		}
 		return out
 	}

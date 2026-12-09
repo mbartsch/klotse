@@ -136,6 +136,10 @@ class OverviewBackend:
         self._request(kubeconfig, context, None, 1, exec_env, resource="node-cordon",
                        name=name, unschedulable=unschedulable)
 
+    def scale(self, kubeconfig, context, exec_env, plural, name, namespace, replicas):
+        self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-scale",
+                      group="apps", apiVersion="v1", plural=plural, name=name, replicas=replicas)
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

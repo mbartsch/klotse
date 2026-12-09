@@ -656,14 +656,28 @@ class KubeService:
     @mutating
     def scale(self, kind, name, namespace, replicas):
         """Set spec.replicas via the scale subresource."""
+        resources = {"Deployment": ("deployments", "patch_namespaced_deployment_scale"),
+                     "ReplicaSet": ("replicasets", "patch_namespaced_replica_set_scale"),
+                     "StatefulSet": ("statefulsets", "patch_namespaced_stateful_set_scale")}
+        resource = resources.get(kind)
+        if resource is None:
+            raise ValueError(f"Scaling {kind} is not supported")
+        plural, method = resource
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:scale", cluster=self._overview_context, wait=wait):
+                    backend.scale(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                  plural, name, namespace, replicas)
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         body = {"spec": {"replicas": replicas}}
         apps = self._apps
-        fn = {"Deployment": apps.patch_namespaced_deployment_scale,
-              "ReplicaSet": apps.patch_namespaced_replica_set_scale,
-              "StatefulSet": apps.patch_namespaced_stateful_set_scale}.get(kind)
-        if fn is None:
-            raise ValueError(f"Scaling {kind} is not supported")
-        fn(name, namespace, body)
+        getattr(apps, method)(name, namespace, body)
 
     FIELD_MANAGER = "klotse"
 
