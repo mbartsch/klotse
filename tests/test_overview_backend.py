@@ -66,6 +66,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                                           "verbs": ["get"]}]}
             elif path.path == "/api/v1/namespaces/demo/pods/wait":
                 payload = pod("wait", "Pending")
+            elif path.path == "/api/v1/namespaces/demo/pods" and options.get("labelSelector") == ["app=test"]:
+                assert options["limit"] == ["1"] and options["fieldSelector"] == ["spec.nodeName=node-a"]
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two", "remainingItemCount": 1},
+                           "items": [pod("wait" if second else "ok", "Running")]}
             elif path.path in ("/api/v1/pods", "/api/v1/namespaces/demo/pods"):
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -174,6 +179,18 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
+            with monkeypatch.context() as patch:
+                def unexpected_pod_page(*_args, **_kwargs):
+                    pytest.fail("The Go helper should serve both Pod pages")
+
+                patch.setattr(service._core, "list_namespaced_pod", unexpected_pod_page)
+                patch.setattr(service, "pod_usage", lambda *_: {})
+                from klotse.k8s.client import PodPager
+                pager = PodPager(service, "demo", limit=1, label_selector="app=test", field_selector="spec.nodeName=node-a")
+                assert [row.name for row in pager.next()] == ["ok"]
+                assert pager.total == 2 and not pager.done
+                assert [row.name for row in pager.next()] == ["wait"]
+                assert pager.done and pager.next() == []
             with monkeypatch.context() as patch:
                 def unexpected_discovery(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve API discovery")

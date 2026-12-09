@@ -285,13 +285,12 @@ class PodPager:
     def next(self):
         if self.done:
             return []
-        service, api = self.service, self.service._core
-        fn, args = (api.list_namespaced_pod, (self.namespace,)) if self.namespace else (api.list_pod_for_all_namespaces, ())
+        service = self.service
         began = time.perf_counter()
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="usage") as pool:
             usage_f = pool.submit(service.pod_usage, self.namespace, self.label_selector) if self.usage is None else None
             options = {k: v for k, v in (("label_selector", self.label_selector), ("field_selector", self.field_selector)) if v}
-            page = fn(*args, limit=self.limit, _continue=self.token, _request_timeout=30, **options)
+            page = service._pod_page(self.namespace, self.limit, self.token, options)
             rows = [map_pod(p) for p in page.items or []]
             if usage_f is not None:
                 self.usage = usage_f.result()
@@ -1493,6 +1492,20 @@ class KubeService:
     def list_namespaces(self, label_selector=None, field_selector=None):
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
         return [map_namespace(n) for n in self._iter_list(self._core.list_namespace, **options)]
+
+    def _pod_page(self, namespace, limit, token, options):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:pods.page", cluster=self._overview_context):
+                    page = backend.pod_page(self.kubeconfig, self._overview_context, namespace, limit,
+                                            self._overview_exec_env, token, options)
+                return self._deserialize_go_object(page, "V1PodList")
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        if namespace:
+            return self._core.list_namespaced_pod(namespace, limit=limit, _continue=token, _request_timeout=30, **options)
+        return self._core.list_pod_for_all_namespaces(limit=limit, _continue=token, _request_timeout=30, **options)
 
     def list_pods(self, namespace=None, label_selector=None, field_selector=None):
         api = self._core

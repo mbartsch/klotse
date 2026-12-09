@@ -30,6 +30,7 @@ const (
 )
 
 type request struct {
+	Continue                        string
 	Container                       string
 	TailLines, LimitBytes           int64
 	Previous                        bool
@@ -345,6 +346,7 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Go Pod log request"
 			return out
 		}
+	case "pod-page":
 	case "api-resources", "openapi":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 {
@@ -460,6 +462,15 @@ func handle(ctx context.Context, req request) response {
 		if err == nil && !json.Valid(out.Object) {
 			out.Object = nil
 			err = errors.New("invalid JSON document")
+		}
+	} else if req.Resource == "pod-page" {
+		resource = "Pod page"
+		page, listErr := client.Pods(req.Namespace).List(ctx, meta.ListOptions{
+			Limit: req.PageSize, Continue: req.Continue, LabelSelector: req.LabelSelector, FieldSelector: req.FieldSelector,
+		})
+		err = listErr
+		if err == nil {
+			out.Object, err = json.Marshal(page)
 		}
 	} else if req.Resource == "pod-log" {
 		resource = "Pod log"

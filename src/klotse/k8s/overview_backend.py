@@ -94,6 +94,11 @@ class OverviewBackend:
                                  limitBytes=limit_bytes or 0)
         return base64.b64decode(response["log"], validate=True)
 
+    def pod_page(self, kubeconfig, context, namespace, page_size, exec_env, token, options):
+        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="pod-page",
+                             **{"continue": token or ""}, labelSelector=options.get("label_selector", ""),
+                             fieldSelector=options.get("field_selector", ""))["object"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:
