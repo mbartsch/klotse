@@ -198,6 +198,11 @@ class OverviewBackend:
                       group=group, apiVersion=version, plural=plural, namespaced=namespaced,
                       name=name, fieldManager=field_manager, manifest=manifest, dryRun=dry_run)
 
+    def rollback_deployment(self, kubeconfig, context, exec_env, namespace, name, patch):
+        self._request(kubeconfig, context, namespace, 1, exec_env, resource="deployment-rollback",
+                      group="apps", apiVersion="v1", plural="deployments", namespaced=True,
+                      name=name, patch=patch)
+
     def restart_resource(self, kubeconfig, context, exec_env, kind, name, namespace, timestamp):
         self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-restart",
                       kind=kind, name=name, timestamp=timestamp)

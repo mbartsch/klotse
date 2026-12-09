@@ -962,7 +962,15 @@ class KubeService:
         if not rollout.owned_by(replica_set, deployment):
             raise ValueError(f"ReplicaSet {replica_set_name} does not belong to Deployment {name}.")
         template = rollout.rollback_template(replica_set)
-        self._apps.patch_namespaced_deployment(name, namespace, [{"op": "replace", "path": "/spec/template", "value": template}])
+        patch = [{"op": "replace", "path": "/spec/template", "value": template}]
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not getattr(self, "proxy", None):
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:deployment.rollback", cluster=self._overview_context, wait=wait):
+                backend.rollback_deployment(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                            namespace, name, patch)
+        else:
+            self._apps.patch_namespaced_deployment(name, namespace, patch)
 
     def pods_by_selector(self, namespace, selector):
         """[(pod name, [container names], phase)] of the pods in `namespace` that match a label selector, for the multi-pod log

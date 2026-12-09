@@ -926,6 +926,22 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid server-side apply request"
 			return out
 		}
+	case "deployment-rollback":
+		var operations []struct {
+			Op    string          `json:"op"`
+			Path  string          `json:"path"`
+			Value json.RawMessage `json:"value"`
+		}
+		var template map[string]json.RawMessage
+		if req.Group != "apps" || req.APIVersion != "v1" || req.Plural != "deployments" ||
+			!req.Namespaced || len(validation.IsDNS1123Label(req.Namespace)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 || len(req.Patch) == 0 ||
+			json.Unmarshal(req.Patch, &operations) != nil || len(operations) != 1 ||
+			operations[0].Op != "replace" || operations[0].Path != "/spec/template" ||
+			json.Unmarshal(operations[0].Value, &template) != nil || template == nil {
+			out.Error = "Invalid Deployment rollback request"
+			return out
+		}
 	case "resource-create":
 		route, ok := createResourceRoute(req.Kind)
 		var manifest struct {
@@ -1103,6 +1119,13 @@ func handle(ctx context.Context, req request) response {
 		}
 		if err = patch.Do(ctx).Error(); err != nil {
 			setAPIError(&out, err, "Go could not apply the manifest")
+		}
+		return out
+	}
+	if req.Resource == "deployment-rollback" {
+		path := resourcePath(req) + "/" + req.Name
+		if err = client.RESTClient().Patch(types.JSONPatchType).AbsPath(path).Body(req.Patch).Do(ctx).Error(); err != nil {
+			setAPIError(&out, err, "Go could not roll back the Deployment")
 		}
 		return out
 	}
