@@ -54,7 +54,12 @@ def test_png_is_preferred_and_a_corrupt_file_is_ignored(qtbot, assets):
     assert branding.square_logo().isNull() and branding.app_icon().isNull()  # unreadable: no icon, no crash
 
 
-def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("backend", "message"), [
+    (None, None),
+    ("python", "Overview reads use Python."),
+    ("go-helper", "Go Overview reads enabled: Pod scans, namespaces, nodes, events, and node metrics."),
+])
+def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path, capsys, backend, message):
     import klotse.__main__ as entry
 
     events = []
@@ -102,6 +107,16 @@ def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path)
         def shutdown(self):
             pass
 
+        def statusBar(self):
+            return self
+
+        def showMessage(self, text, timeout):
+            events.append(text)
+
+    if backend is None:
+        monkeypatch.delenv("KLOTSE_OVERVIEW_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("KLOTSE_OVERVIEW_BACKEND", backend)
     monkeypatch.setattr(entry, "QApplication", FakeApp)
     monkeypatch.setattr(entry, "MainWindow", FakeWindow)
     monkeypatch.setattr(entry.theme, "apply", lambda app, chosen=None: None)
@@ -109,7 +124,11 @@ def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path)
     assert not hasattr(entry.branding, "make_splash")
     with pytest.raises(SystemExit):
         entry.main([])  # no command-line arguments, whatever pytest was started with
-    assert events == ["font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "window.init", "window.restore", "window.show"]
+    expected = ["font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "window.init", "window.restore", "window.show"]
+    if message:
+        expected.append(message)
+        assert message in capsys.readouterr().err
+    assert events == expected
 
 
 def test_macos_app_name_is_only_attempted_for_a_source_run_on_a_mac(monkeypatch):

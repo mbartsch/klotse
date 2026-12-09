@@ -1,5 +1,7 @@
 # Local Go Overview prototype
 
+Startup lists the reads configured for Go in the status bar and on stderr when a console is available. The list describes the configured backend. Timing entries identify the reads that actually used Go.
+
 On the `go-port` branch, `run.sh` and `run.bat` build and select the Go helper by default. Install Go 1.25 or newer. Set `KLOTSE_OVERVIEW_BACKEND=python` to skip the build and use Python, or set it to an existing helper's absolute path. Direct `python -m klotse` launches use the standard Python path unless the variable is set.
 
 Klotse's source launcher can use a Go child process for the cluster Overview's full Pod scan and namespace list. The child uses the context's kubeconfig and returns counts by status, namespace and node, plus up to 500 pending Pods and 500 failed Pods for the existing drill-downs. It also returns namespace names so the distribution includes empty namespaces. The app owns the process and communicates over its private stdin and stdout pipes. Namespace reads use Python when the helper is unavailable, the Go read fails, or an application proxy is configured.
