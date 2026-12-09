@@ -1631,7 +1631,7 @@ class KubeService:
     def metrics_available(self):
         """True when this cluster serves the metrics.k8s.io API (metrics-server is installed and registered)."""
         try:
-            self._custom.get_api_resources("metrics.k8s.io", "v1beta1", _request_timeout=10)
+            self.discovery_resources("metrics.k8s.io", "v1beta1")
             return True
         except Exception:  # noqa: BLE001 - missing or not permitted: no metrics
             return False

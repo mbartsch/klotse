@@ -83,6 +83,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "name": "example.test", "versions": [{"groupVersion": "example.test/v1", "version": "v1"}],
                     "preferredVersion": {"groupVersion": "example.test/v1", "version": "v1"},
                 }]}
+            elif path.path == "/apis/metrics.k8s.io/v1beta1":
+                payload = {"groupVersion": "metrics.k8s.io/v1beta1", "resources": [
+                        {"name": "pods", "singularName": "pod", "kind": "PodMetrics", "namespaced": True, "verbs": ["get", "list"]},
+                        {"name": "nodes", "singularName": "node", "kind": "NodeMetrics", "namespaced": False, "verbs": ["get", "list"]},
+                ]}
             elif path.path in ("/api/v1", "/apis/example.test/v1"):
                 payload = {"groupVersion": path.path.rsplit("/", 1)[-1],
                            "resources": [{"name": "widgets/status", "singularName": "", "kind": "Widget", "namespaced": True,
@@ -498,8 +503,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_namespaced_secret", unexpected_python_list)
                 releases = service.list_helm_releases("demo")
                 assert [(row.name, row.revision, row.status) for row in releases] == [("web", 2, "deployed")]
-                for method in ("get_cluster_custom_object", "get_namespaced_custom_object", "list_namespaced_custom_object"):
+                for method in ("get_api_resources", "get_cluster_custom_object", "get_namespaced_custom_object",
+                               "list_namespaced_custom_object"):
                     patch.setattr(service._custom, method, unexpected_python_list)
+                assert service.metrics_available()
                 pod_sample = service.metrics_sample("Pod", "demo", "wait")
                 node_sample = service.metrics_sample("Node", name="node-a")
                 workload_sample = service.metrics_sample("Deployment", "demo", "web", "app=web")
