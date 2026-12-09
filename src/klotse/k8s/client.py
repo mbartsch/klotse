@@ -1484,20 +1484,9 @@ class KubeService:
     def _direct_get(self, ref, path, timeout):
         """A GET from this computer to a URL source (`origin` + path), with its authentication (see _secret). The app's HTTP(S) proxy is used
         unless the address is on its bypass list. Raises PrometheusError saying which step failed."""
-        kind, source = ref.get("auth", ""), ref.get("auth_env", "")
         headers = {"Accept": "application/json"}
-        if kind:
-            if not source:
-                raise prometheus.PrometheusError("no secret is named for this source's authentication")
-            secret = self._secret(source)
-            if not secret:
-                where = source[len("file:"):] if source.startswith("file:") else f"the environment variable {source}"
-                raise prometheus.PrometheusError(f"{where} is empty or not set, so the source cannot be asked")
-            if kind == "bearer":
-                headers["Authorization"] = f"Bearer {secret}"
-            else:
-                pair = f"{ref.get('auth_user', '')}:{secret}".encode("utf-8")
-                headers["Authorization"] = "Basic " + base64.b64encode(pair).decode("ascii")
+        if authorization := self._prometheus_authorization(ref):
+            headers["Authorization"] = authorization
         url = ref["origin"] + path
         proxy, bypass = process_env.app_proxy()
         if proxy and proxy.lower().startswith("socks"):
@@ -1521,10 +1510,52 @@ class KubeService:
             raise prometheus.PrometheusError("the answer is too large")
         return body.decode("utf-8", "replace")
 
+    def _prometheus_authorization(self, ref):
+        kind, source = ref.get("auth", ""), ref.get("auth_env", "")
+        if not kind:
+            return ""
+        if not source:
+            raise prometheus.PrometheusError("no secret is named for this source's authentication")
+        secret = self._secret(source)
+        if not secret:
+            where = source[len("file:"):] if source.startswith("file:") else f"the environment variable {source}"
+            raise prometheus.PrometheusError(f"{where} is empty or not set, so the source cannot be asked")
+        if kind == "bearer":
+            return f"Bearer {secret}"
+        pair = f"{ref.get('auth_user', '')}:{secret}".encode("utf-8")
+        return "Basic " + base64.b64encode(pair).decode("ascii")
+
     def _prometheus_get(self, ref, path, timeout):
         """The answer text for `path`: through the API server proxy, or, for a ref with `local_port` (a port-forward Klotse started), a GET to
         127.0.0.1 on that port: plain HTTP, or https when `scheme` is "https" (certificate errors are ignored only when `insecure` is set).
         Raises PrometheusError saying which step failed."""
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                if ref.get("url"):
+                    mode, origin = "url", ref["origin"]
+                    authorization = self._prometheus_authorization(ref)
+                    proxy, bypass = process_env.app_proxy()
+                    if proxy and proxy.lower().startswith("socks"):
+                        return self._direct_get(ref, path, timeout)
+                    proxy_set = bool(proxy)
+                    use_proxy = bool(proxy and not should_bypass_proxies(origin + path, ",".join(bypass)))
+                    return backend.prometheus_get(
+                        self.kubeconfig, self._overview_context, self._overview_exec_env, mode, path, timeout,
+                        origin=origin, insecure=ref.get("insecure", False), authorization=authorization,
+                        proxy=proxy or "", proxy_set=proxy_set, use_proxy=use_proxy,
+                    )
+                if ref.get("local_port"):
+                    return backend.prometheus_get(
+                        self.kubeconfig, self._overview_context, self._overview_exec_env, "local", path, timeout,
+                        scheme=ref.get("scheme") or "http", port=int(ref["local_port"]),
+                        insecure=ref.get("insecure", False),
+                    )
+                return backend.prometheus_get(
+                    self.kubeconfig, self._overview_context, self._overview_exec_env, "api", path, timeout,
+                )
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         if ref.get("url"):
             return self._direct_get(ref, path, timeout)
         port = ref.get("local_port")

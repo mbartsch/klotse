@@ -4,9 +4,13 @@ import (
 	"bufio"
 	"container/heap"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -24,11 +28,12 @@ import (
 )
 
 const (
-	protocol      = 1
-	maxProblems   = 500
-	maxResponse   = 32 << 20
-	maxConcurrent = 8 // requests run at once for all clusters; overview_backend.TOTAL must match
-	maxWatches    = 16
+	protocol          = 1
+	maxProblems       = 500
+	maxResponse       = 32 << 20
+	maxPrometheusBody = 64 << 20
+	maxConcurrent     = 8 // requests run at once for all clusters; overview_backend.TOTAL must match
+	maxWatches        = 16
 )
 
 type request struct {
@@ -44,6 +49,16 @@ type request struct {
 	Previous                        bool
 	ResourceVersion                 string
 	TimeoutSeconds                  int64
+	PrometheusMode                  string
+	PrometheusPath                  string
+	PrometheusOrigin                string
+	PrometheusScheme                string
+	PrometheusAuthorization         string
+	PrometheusProxy                 string
+	PrometheusPort                  int64
+	PrometheusProxySet              bool
+	PrometheusUseProxy              bool
+	PrometheusInsecure              bool
 	Version                         int
 	ID                              int
 	Kubeconfig                      string
@@ -409,6 +424,99 @@ func setAPIError(out *response, err error, message string) {
 	}
 }
 
+func validRequestPath(path string) bool {
+	parsed, err := url.ParseRequestURI(path)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Fragment != "" || !strings.HasPrefix(parsed.Path, "/") || strings.Contains(parsed.Path, `\`) {
+		return false
+	}
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func readPrometheus(ctx context.Context, kube *coreclient.CoreV1Client, req request, timeout time.Duration) (string, error) {
+	var body io.ReadCloser
+	if req.PrometheusMode == "api" {
+		parsed, err := url.ParseRequestURI(req.PrometheusPath)
+		if err != nil {
+			return "", err
+		}
+		request := kube.RESTClient().Get().AbsPath(parsed.Path)
+		for key, values := range parsed.Query() {
+			for _, value := range values {
+				request.Param(key, value)
+			}
+		}
+		stream, err := request.SetHeader("Accept", "application/json").Timeout(timeout).Stream(ctx)
+		if err != nil {
+			return "", err
+		}
+		body = stream
+	} else {
+		origin := req.PrometheusOrigin
+		if req.PrometheusMode == "local" {
+			origin = fmt.Sprintf("%s://127.0.0.1:%d", req.PrometheusScheme, req.PrometheusPort)
+		}
+		target := origin + req.PrometheusPath
+		outgoing, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return "", err
+		}
+		outgoing.Header.Set("Accept", "application/json")
+		if req.PrometheusAuthorization != "" {
+			outgoing.Header.Set("Authorization", req.PrometheusAuthorization)
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		if req.PrometheusMode == "local" {
+			transport.Proxy = nil
+		} else if req.PrometheusProxySet {
+			transport.Proxy = nil
+			if req.PrometheusUseProxy {
+				proxy, _ := url.Parse(req.PrometheusProxy)
+				transport.Proxy = http.ProxyURL(proxy)
+			}
+		}
+		if req.PrometheusInsecure {
+			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- the user explicitly enabled insecure TLS for this source
+		}
+		authenticated := req.PrometheusAuthorization != ""
+		client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("metrics source redirect limit reached")
+			}
+			previous := via[len(via)-1].URL
+			if next.URL.Scheme != "http" && next.URL.Scheme != "https" || previous.Scheme == "https" && next.URL.Scheme != "https" {
+				return errors.New("metrics source redirect was refused")
+			}
+			if authenticated && !strings.EqualFold(previous.Host, next.URL.Host) {
+				return errors.New("authenticated metrics source redirected to another host")
+			}
+			return nil
+		}}
+		response, err := client.Do(outgoing)
+		if err != nil {
+			return "", err
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			return "", fmt.Errorf("metrics source returned HTTP %d", response.StatusCode)
+		}
+		body = response.Body
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, maxPrometheusBody+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxPrometheusBody {
+		return "", errors.New("metrics answer exceeds its size limit")
+	}
+	return string(data), nil
+}
+
 const maxPodLogBytes = 8 << 20
 
 func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]byte, error) {
@@ -590,11 +698,52 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Go resource watch request"
 			return out
 		}
+	case "prometheus-get":
+		if req.TimeoutSeconds < 1 || req.TimeoutSeconds > 120 || !validRequestPath(req.PrometheusPath) ||
+			strings.ContainsAny(req.PrometheusAuthorization, "\r\n") {
+			out.Error = "Invalid Go metrics source request"
+			return out
+		}
+		switch req.PrometheusMode {
+		case "api":
+			path, _ := url.ParseRequestURI(req.PrometheusPath)
+			if !strings.HasPrefix(path.Path, "/api/v1/namespaces/") || !strings.Contains(path.Path, "/services/") || !strings.Contains(path.Path, "/proxy/") {
+				out.Error = "Invalid Go metrics API proxy path"
+				return out
+			}
+		case "local":
+			if req.PrometheusPort < 1 || req.PrometheusPort > 65535 ||
+				(req.PrometheusScheme != "http" && req.PrometheusScheme != "https") {
+				out.Error = "Invalid Go local metrics source"
+				return out
+			}
+		case "url":
+			origin, err := url.Parse(req.PrometheusOrigin)
+			if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" ||
+				origin.User != nil || (origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" || origin.Fragment != "" {
+				out.Error = "Invalid Go metrics source URL"
+				return out
+			}
+			if req.PrometheusProxySet && req.PrometheusUseProxy {
+				proxy, err := url.Parse(req.PrometheusProxy)
+				if err != nil || (proxy.Scheme != "http" && proxy.Scheme != "https") || proxy.Host == "" {
+					out.Error = "Invalid Go metrics proxy URL"
+					return out
+				}
+			}
+		default:
+			out.Error = "Invalid Go metrics source mode"
+			return out
+		}
 	default:
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
-	client, err := newCoreClient(req, 30*time.Second)
+	clientTimeout := 30 * time.Second
+	if req.Resource == "prometheus-get" {
+		clientTimeout = time.Duration(req.TimeoutSeconds) * time.Second
+	}
+	client, err := newCoreClient(req, clientTimeout)
 	if err != nil {
 		out.Error = err.Error()
 		return out
@@ -603,6 +752,15 @@ func handle(ctx context.Context, req request) response {
 	defer cancel()
 	if req.Resource == "resource-watch" {
 		watchResource(ctx, client, req, &out)
+		return out
+	}
+	if req.Resource == "prometheus-get" {
+		text, err := readPrometheus(ctx, client, req, clientTimeout)
+		if err != nil {
+			setAPIError(&out, err, "Go metrics source request failed")
+			return out
+		}
+		out.Text = &text
 		return out
 	}
 	resource := "Pods"

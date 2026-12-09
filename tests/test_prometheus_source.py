@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from PySide6.QtCore import QSettings
 
-from klotse.k8s import prometheus as pm
+from klotse.k8s import process_env, prometheus as pm
 from klotse.k8s.client import KubeService
 from klotse.ui.metrics_dialog import REMOTE, SAMPLED, MetricsDialog
 from klotse.ui.metrics_sources import MetricsSources
@@ -135,6 +135,53 @@ def test_the_history_url_goes_through_the_api_server_proxy_of_the_service():
     urls = svc._api_client.rest_client.urls
     assert len(urls) == 2 and all(u.startswith("https://api.example/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query_range?") for u in urls)
     assert "step=15" in urls[0]
+
+
+def test_prometheus_reads_use_go_for_api_url_and_local_sources(monkeypatch):
+    calls = []
+
+    class Backend:
+        executable = True
+
+        def prometheus_get(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return "{}"
+
+    svc = KubeService()
+    svc.overview_backend = Backend()
+    svc.proxy = False
+    svc.kubeconfig, svc._overview_context, svc._overview_exec_env = "config", "ctx", {}
+    monkeypatch.setattr(process_env, "app_proxy", lambda: ("http://proxy.example:8080", ["localhost"]))
+    path = "/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query?query=up"
+    assert svc._prometheus_get(REF, path, 30) == "{}"
+    assert calls[-1][0][3:6] == ("api", path, 30)
+
+    monkeypatch.setenv("KLOTSE_PROM_TOKEN", "secret-token")
+    url_ref = {"url": "https://metrics.example/select", "origin": "https://metrics.example", "prefix": "/select",
+               "auth": "bearer", "auth_env": "KLOTSE_PROM_TOKEN"}
+    assert svc._prometheus_get(url_ref, "/select/api/v1/query?query=up", 60) == "{}"
+    assert calls[-1][1]["authorization"] == "Bearer secret-token"
+    assert calls[-1][1]["proxy_set"] and calls[-1][1]["use_proxy"]
+
+    assert svc._prometheus_get({"local_port": 9090, "scheme": "https", "insecure": True},
+                               "/api/v1/query?query=up", 30) == "{}"
+    assert calls[-1][0][3:6] == ("local", "/api/v1/query?query=up", 30)
+    assert calls[-1][1]["port"] == 9090 and calls[-1][1]["insecure"]
+
+
+def test_prometheus_reads_fall_back_to_python_when_go_fails():
+    svc = prom_service({})
+
+    class Backend:
+        executable = True
+
+        def prometheus_get(self, *_args, **_kwargs):
+            raise RuntimeError("helper unavailable")
+
+    svc.overview_backend = Backend()
+    path = "/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query?query=up"
+    assert json.loads(svc._prometheus_get(REF, path, 30))["status"] == "success"
+    assert len(svc._api_client.rest_client.urls) == 1
 
 
 def test_a_workload_uses_its_current_pods_and_a_node_its_name_and_address_then_the_node_label():

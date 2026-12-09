@@ -51,6 +51,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 self.end_headers()
                 self.wfile.write(b"# server metrics\n")
                 return
+            if path.path == "/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query":
+                assert options["query"] == ["up"]
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"status": "success", "data": {"resultType": "vector", "result": []}}).encode())
+                return
             if path.path == "/api/v1/namespaces/demo/pods/wait/log":
                 assert options["container"] == ["app"] and options["tailLines"] == ["2"]
                 if "limitBytes" in options:
@@ -269,6 +276,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
+            prometheus_path = "/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query?query=up"
+            assert json.loads(backend.prometheus_get(str(kubeconfig), "fake", {}, "api", prometheus_path, 5))["status"] == "success"
+            with monkeypatch.context() as no_fallback:
+                no_fallback.setattr(service._api_client.rest_client, "request",
+                                    lambda *_args, **_kwargs: pytest.fail("Go should read the metrics source"))
+                assert json.loads(service._prometheus_get({}, prometheus_path, 5))["status"] == "success"
             with monkeypatch.context() as patch:
                 def unexpected_pod_page(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve both Pod pages")

@@ -225,6 +225,15 @@ class OverviewBackend:
                                  resourceVersion=resource_version or "", timeoutSeconds=timeout)
         return {"type": response.get("watchType"), "resourceVersion": response.get("resourceVersion")}
 
+    def prometheus_get(self, kubeconfig, context, exec_env, mode, path, timeout, *, origin="", scheme="",
+                       port=0, insecure=False, authorization="", proxy="", proxy_set=False, use_proxy=False):
+        response = self._request(kubeconfig, context, None, 1, exec_env, resource="prometheus-get",
+                                 timeoutSeconds=timeout, prometheusMode=mode, prometheusPath=path,
+                                 prometheusOrigin=origin, prometheusScheme=scheme, prometheusPort=port,
+                                 prometheusInsecure=insecure, prometheusAuthorization=authorization,
+                                 prometheusProxy=proxy, prometheusProxySet=proxy_set, prometheusUseProxy=use_proxy)
+        return response["text"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:
