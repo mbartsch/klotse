@@ -1746,15 +1746,30 @@ class KubeService:
             if setting.get("in") == "header" and setting.get("value"):
                 headers[setting["key"]] = setting["value"]
         token, pages, items, spent = None, 0, 0, 0.0
+        parts = path.split("/")
+        namespace = parts[4] if len(parts) == 6 and parts[3] == "namespaces" else None
+        backend = self.overview_backend
+        use_go = (backend is not None and backend.executable and not self.proxy
+                  and parts[-1] in ("pods", "secrets") and not params.keys() - {"labelSelector", "fieldSelector"})
         while True:
             query = {**params, "limit": limit}
             if token:
                 query["continue"] = token
             began = time.perf_counter()
-            response = api.rest_client.request("GET", f"{cfg.host}{path}?{urlencode(query)}", headers=headers, _request_timeout=60)
-            data = response.data if getattr(response, "data", None) is not None else response.read()
+            table = None
+            if use_go:
+                try:
+                    with backend.slot(self._overview_context):
+                        table = backend.table_page(self.kubeconfig, self._overview_context, namespace, limit,
+                                                   self._overview_exec_env, parts[-1],
+                                                   {k: v for k, v in query.items() if k != "limit"})
+                except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                    use_go = False
+            if table is None:
+                response = api.rest_client.request("GET", f"{cfg.host}{path}?{urlencode(query)}", headers=headers, _request_timeout=60)
+                data = response.data if getattr(response, "data", None) is not None else response.read()
+                table = json.loads(data)
             spent += time.perf_counter() - began
-            table = json.loads(data)
             if table.get("kind") != "Table":
                 raise ValueError("the server did not answer with a Table")
             names = [c.get("name", "") for c in table.get("columnDefinitions") or []]

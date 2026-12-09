@@ -406,6 +406,11 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid API group or version"
 			return out
 		}
+	case "resource-table":
+		if req.Group != "" || req.APIVersion != "v1" || (req.Plural != "pods" && req.Plural != "secrets") {
+			out.Error = "Unsupported resource table"
+			return out
+		}
 	case "resource-list", "resource-get":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
@@ -547,6 +552,40 @@ func handle(ctx context.Context, req request) response {
 	} else if req.Resource == "pod-log" {
 		resource = "Pod log"
 		out.Log, err = podLog(ctx, client, req)
+	} else if req.Resource == "resource-table" {
+		resource = "Resource table"
+		query := client.RESTClient().Get().AbsPath(resourcePath(req)).
+			SetHeader("Accept", "application/json;as=Table;g=meta.k8s.io;v=v1").
+			Param("includeObject", "Metadata").Param("limit", strconv.FormatInt(req.PageSize, 10))
+		for key, value := range map[string]string{
+			"continue": req.Continue, "labelSelector": req.LabelSelector, "fieldSelector": req.FieldSelector,
+		} {
+			if value != "" {
+				query.Param(key, value)
+			}
+		}
+		var data []byte
+		data, err = query.Timeout(60 * time.Second).DoRaw(ctx)
+		if err == nil {
+			var table struct {
+				Kind     string          `json:"kind"`
+				Metadata meta.ListMeta   `json:"metadata"`
+				Columns  json.RawMessage `json:"columnDefinitions"`
+				Rows     []struct {
+					Cells  json.RawMessage `json:"cells"`
+					Object struct {
+						Metadata json.RawMessage `json:"metadata"`
+					} `json:"object"`
+				} `json:"rows"`
+			}
+			err = json.Unmarshal(data, &table)
+			if err == nil && table.Kind != "Table" {
+				err = errors.New("the server did not answer with a Table")
+			}
+			if err == nil {
+				out.Object, err = json.Marshal(table)
+			}
+		}
 	} else if req.Resource == "resource-get" {
 		resource = "Resource"
 		timeout := 15 * time.Second

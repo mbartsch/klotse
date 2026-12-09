@@ -164,6 +164,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path == "/api/v1/serviceaccounts":
                 assert "PartialObjectMetadataList" in self.headers["Accept"]
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "robot", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/secrets" and "as=Table" in self.headers["Accept"]:
+                assert options["includeObject"] == ["Metadata"]
+                payload = {"kind": "Table", "columnDefinitions": [{"name": "Type"}, {"name": "Data"}],
+                           "rows": [{"cells": ["Opaque", 1], "object": {"metadata": {"name": "sample"},
+                                                                        "data": {"example": "synthetic"}}}]}
             elif path.path == "/api/v1/namespaces/demo/secrets":
                 assert self.headers["Accept"] == "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "sample", "namespace": "demo"},
@@ -341,6 +346,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.list_service_account_names() == [("demo", "robot")]
                 assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
                 assert service.list_secret_names("demo") == ["sample"]
+                with monkeypatch.context() as table:
+                    table.setattr(service._api_client.rest_client, "request", unexpected_custom_list)
+                    assert service._secret_table("demo") == [
+                        {"metadata": {"name": "sample"}, "type": "Opaque", "keys": 1},
+                    ]
                 assert service.list_configmap_names("demo") == ["first", "second"]
                 patch.setitem(service._apis, "ext", Mock(list_custom_resource_definition=unexpected_custom_list))
                 assert service.crd_group_names() == {"example.test": 2}
