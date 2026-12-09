@@ -2257,9 +2257,7 @@ class KubeService:
             counted = self._overview_pods_by_phase(namespace)
             if counted is not None:
                 return (*counted, None) if include_namespace_counts else counted
-        api = self._core
-        items = (self._iter_list(api.list_namespaced_pod, namespace) if namespace
-                 else self._iter_list(api.list_pod_for_all_namespaces))
+        items = self._pod_items(namespace)
         counts = {"pods": 0, "running": 0, "pending": 0, "failed": 0}
         problems = {"pending": [], "failed": []}
         namespace_counts = {"namespaces": {}, "nodes": {}} if include_namespace_counts else None
@@ -2283,15 +2281,16 @@ class KubeService:
 
     def _cluster_overview_pods(self, namespace=None):
         backend = self.overview_backend
-        if backend is None:
-            return self._overview_pods(namespace, include_namespace_counts=True)
-        if backend.executable and not self.proxy and self.big:
+        if backend is None or not backend.executable or self.proxy:
+            if backend is None:
+                return self._overview_pods(namespace, include_namespace_counts=True)
+            with backend.slots:
+                return self._overview_pods(namespace, include_namespace_counts=True)
+        if self.big:
             counted = self._overview_pods_by_phase(namespace)
             if counted is not None:
                 return (*counted, None)
         with backend.slots:
-            if not backend.executable or self.proxy:
-                return self._overview_pods(namespace, include_namespace_counts=True)
             with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
                 result = backend.summary(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                          self._overview_exec_env)

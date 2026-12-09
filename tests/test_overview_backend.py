@@ -244,6 +244,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert [item["metadata"]["name"] for item in service._raw_pods("demo", full=True)] == [
                     "wait", "bad", "done",
                 ]
+                counts, problems = service._overview_pods("demo")
+                assert counts == {"pods": 3, "running": 0, "pending": 1, "failed": 1}
+                assert [row.name for row in problems["failed"]] == ["bad"]
                 patch.setattr(service, "pod_usage", lambda *_: {})
                 from klotse.k8s.client import PodPager
                 pager = PodPager(service, "demo", limit=1, label_selector="app=test", field_selector="spec.nodeName=node-a")
