@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import os
 import sys
 from functools import partial
@@ -6,7 +7,7 @@ from threading import Timer
 from time import monotonic, time
 
 import psutil
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
 from . import cli
@@ -52,6 +53,27 @@ def leave(status, threads=None, hard_exit=None, grace_ms=THREAD_GRACE_MS):
     (hard_exit or _hard_exit)(status)
 
 
+def collect_garbage_on_gui_thread():
+    """Run Python's cycle collector only on the GUI thread, from a timer; returns the timer (keep a reference).
+
+    Left automatic, the collector runs on whichever thread allocates. When Qt deletes a widget (deleteLater), PySide
+    releases the GIL part-way through the destructor; a worker thread could then collect and walk the half-destroyed
+    wrapper, a segfault in SbkObject_tp_traverse (macOS crash 2026-12-09, 46 worker threads). On the GUI thread a
+    collection cannot overlap a widget's destruction. Generations as Python's defaults roughly would: young often."""
+    gc.disable()
+    ticks = 0
+
+    def collect():
+        nonlocal ticks
+        ticks += 1
+        gc.collect(2 if ticks % 60 == 0 else 1 if ticks % 10 == 0 else 0)
+
+    timer = QTimer(interval=1000)
+    timer.timeout.connect(collect)
+    timer.start()
+    return timer
+
+
 def main(argv=None):
     status = cli.handle(sys.argv[1:] if argv is None else list(argv))  # --version, --self-test, --terminal-session
     if status is not None:
@@ -62,6 +84,7 @@ def main(argv=None):
     # QtWebEngine (the embedded terminal) wants this set before the application exists; it costs nothing otherwise
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    collector = collect_garbage_on_gui_thread()  # noqa: F841 - the timer must outlive this frame's setup
     settings = default_store()
     font = theme.FontSettings(settings).selected()
     theme.set_application_font(app, font)

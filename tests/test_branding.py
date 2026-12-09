@@ -120,6 +120,7 @@ def test_startup_shows_a_splash_until_the_window_is_up(qtbot, monkeypatch, tmp_p
         monkeypatch.setenv("KLOTSE_OVERVIEW_BACKEND", backend)
     monkeypatch.setattr(entry, "QApplication", FakeApp)
     monkeypatch.setattr(entry, "MainWindow", FakeWindow)
+    monkeypatch.setattr(entry, "collect_garbage_on_gui_thread", lambda: events.append("gc.gui"))
     monkeypatch.setattr(entry.theme, "apply", lambda app, chosen=None: None)
     monkeypatch.setattr(entry, "default_store", lambda: QSettings(str(tmp_path / "Klotse.ini"), QSettings.IniFormat))
     class FakeSplash:
@@ -134,7 +135,7 @@ def test_startup_shows_a_splash_until_the_window_is_up(qtbot, monkeypatch, tmp_p
     monkeypatch.setattr(entry.branding, "splash_message", lambda splash, text: events.append(("splash", text)))
     with pytest.raises(SystemExit):
         entry.main([])  # no command-line arguments, whatever pytest was started with
-    expected = ["font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "splash.show", "window.init", "window.restore",
+    expected = ["gc.gui", "font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "splash.show", "window.init", "window.restore",
                 ("splash", "Reconnecting a (1/1)…"), "window.show", "splash.finish"]
     if message:
         expected.append(message)
@@ -165,3 +166,35 @@ def test_macos_app_name_never_raises_when_the_objc_runtime_is_unavailable(monkey
     monkeypatch.delattr(branding.sys, "frozen", raising=False)
     monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
     assert branding.set_macos_app_name() is False
+
+
+def test_garbage_is_collected_only_on_the_gui_thread(qtbot):
+    import gc
+    import threading
+    import weakref
+
+    import klotse.__main__ as entry
+
+    class Node:
+        pass
+
+    threads = []
+    record = lambda phase, info: threads.append(threading.current_thread()) if phase == "start" else None  # noqa: E731
+    gc.callbacks.append(record)
+    timer = entry.collect_garbage_on_gui_thread()
+    try:
+        assert not gc.isenabled()  # worker threads never start a collection by themselves
+        cycle = Node()
+        cycle.me = cycle
+        gone = weakref.ref(cycle)
+        del cycle
+        worker = threading.Thread(target=lambda: [[Node() for _ in range(2000)] for _ in range(20)])
+        worker.start()
+        worker.join()  # allocates far past the automatic threshold, yet collects nothing
+        assert gone() is not None
+        qtbot.waitUntil(lambda: gone() is None, timeout=3000)  # the timer's young-generation pass frees the cycle
+        assert threads and all(thread is threading.main_thread() for thread in threads)
+    finally:
+        timer.stop()
+        gc.callbacks.remove(record)
+        gc.enable()
