@@ -155,10 +155,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path == "/api/v1/namespaces/demo/configmaps/first":
                 payload = {"metadata": {"name": "first", "namespace": "demo"}, "data": {"key": "value"}}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
-                assert options["labelSelector"] == ["team=one"]
+                metadata_only = "PartialObjectMetadataList" in self.headers["Accept"]
+                if not metadata_only:
+                    assert options["labelSelector"] == ["team=one"]
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
-                           "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
+                           "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"},
+                                      "data": {"example": "synthetic"}}]}
             elif path.path == "/api/v1/nodes/node-a":
                 payload = {"metadata": {"name": "node-a"},
                            "status": {"addresses": [{"type": "InternalIP", "address": "192.0.2.1"}]}}
@@ -306,6 +309,14 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.list_service_names("demo") == ["web"]
                 patch.setattr(service._core, "list_namespaced_secret", unexpected_custom_list)
                 assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
+                with monkeypatch.context() as audit:
+                    for method in ("list_pods_for_analysis", "list_deployments", "list_statefulsets", "list_resource"):
+                        audit.setattr(service, method, lambda *_args, **_kwargs: [])
+                    data, problems, missing = service.unused_data("demo")
+                assert problems == missing == []
+                assert data["configmaps"] == [{"metadata": {"name": name, "namespace": "demo"}}
+                                              for name in ("first", "second")]
+                assert data["secrets"] == [{"metadata": {"name": "sample", "namespace": "demo"}}]
                 rows = service.list_resource("configmaps", "demo", label_selector="team=one")
                 assert [row.name for row in rows] == ["first", "second"]
                 items = service._resource_items("configmaps", "demo", label_selector="team=one", max_items=1)

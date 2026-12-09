@@ -1934,7 +1934,12 @@ class KubeService:
         only. `problems` names what could not be read; `missing` lists the reference sources among them: without those the answer
         would wrongly call used objects unused, so the caller must not show a list."""
         core = self._core
-        scoped = lambda one, every: (lambda: self._metadata_list(one, namespace) if namespace else self._metadata_list(every))
+        def metadata(plural, one, every):
+            items = self._go_metadata_list(plural, namespace, None, None)
+            if items is not None:
+                return items
+            return self._metadata_list(one, namespace) if namespace else self._metadata_list(every)
+
         readers = {
             "pods": lambda: [row.raw for row in self.list_pods_for_analysis(namespace, full=True)],
             "deployments": lambda: [row.raw for row in self.list_deployments(namespace)],
@@ -1944,8 +1949,8 @@ class KubeService:
             "cronjobs": lambda: [row.raw for row in self.list_resource("cronjobs", namespace)],
             "ingresses": lambda: [row.raw for row in self.list_resource("ingresses", namespace)],
             "serviceaccounts": lambda: [row.raw for row in self.list_resource("serviceaccounts", namespace)],
-            "configmaps": scoped(core.list_namespaced_config_map, core.list_config_map_for_all_namespaces),
-            "secrets": scoped(core.list_namespaced_secret, core.list_secret_for_all_namespaces),
+            "configmaps": lambda: metadata("configmaps", core.list_namespaced_config_map, core.list_config_map_for_all_namespaces),
+            "secrets": lambda: metadata("secrets", core.list_namespaced_secret, core.list_secret_for_all_namespaces),
             "pvcs": lambda: [row.raw for row in self.list_resource("persistentvolumeclaims", namespace)],
         }
 
