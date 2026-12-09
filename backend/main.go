@@ -466,8 +466,12 @@ func handle(ctx context.Context, req request) response {
 		out.Log, err = podLog(ctx, client, req)
 	} else if req.Resource == "resource-get" {
 		resource = "Resource"
+		timeout := 15 * time.Second
+		if req.Group == "metrics.k8s.io" {
+			timeout = 10 * time.Second
+		}
 		out.Object, err = client.RESTClient().Get().AbsPath(resourcePath(req) + "/" + req.Name).
-			Timeout(15 * time.Second).DoRaw(ctx)
+			Timeout(timeout).DoRaw(ctx)
 	} else if req.Resource == "resource-list" {
 		resource = "Resources"
 		out.Items, err = listResources(ctx, client, req)

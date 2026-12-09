@@ -1235,6 +1235,18 @@ class KubeService:
     # ---- metrics-server (optional): every call degrades to "no data" ------
     def _metrics(self, plural, namespace=None, label_selector=None):
         """Items of metrics.k8s.io/v1beta1 <plural>, optionally narrowed by labels, or [] when unavailable."""
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:metrics." + plural, cluster=self._overview_context):
+                    return backend.resources(self.kubeconfig, self._overview_context, namespace, self.page_size,
+                                             self._overview_exec_env, "metrics.k8s.io", "v1beta1", plural,
+                                             label_selector, None)
+            except ApiException as error:
+                if error.status in (403, 404):
+                    return []
+            except (OSError, RuntimeError, ValueError, KeyError):
+                pass
         try:
             options = {"label_selector": label_selector} if label_selector else {}
             if namespace:
@@ -1675,14 +1687,28 @@ class KubeService:
         """One pod, freshly read (for a pod's own tab)."""
         row = map_pod(self._read_typed_object("", "pods", "Pod", name, namespace, self._core.read_namespaced_pod))
         try:  # just this pod's metrics; any failure leaves usage unknown
-            item = self._custom.get_namespaced_custom_object(
-                "metrics.k8s.io", "v1beta1", namespace, "pods", name, _request_timeout=10)
+            item = self._pod_metrics(name, namespace)
             containers = item.get("containers") or []
             row.cpu_used = sum(float(parse_quantity(c["usage"].get("cpu", 0))) for c in containers)
             row.mem_used = sum(float(parse_quantity(c["usage"].get("memory", 0))) for c in containers) / 2**20
         except Exception:
             pass
         return row
+
+    def _pod_metrics(self, name, namespace):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-read", "go:metrics.pod", cluster=self._overview_context):
+                    return backend.resource(self.kubeconfig, self._overview_context, namespace, self._overview_exec_env,
+                                            "metrics.k8s.io", "v1beta1", "pods", name)
+            except ApiException as error:
+                if error.status in (403, 404):
+                    raise
+            except (OSError, RuntimeError, ValueError, KeyError):
+                pass
+        return self._custom.get_namespaced_custom_object(
+            "metrics.k8s.io", "v1beta1", namespace, "pods", name, _request_timeout=10)
 
     def list_node_pods(self, node, label_selector=None, field_selector=None):
         selectors = [f"spec.nodeName={node}"]

@@ -75,6 +75,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 }
                 if path.path.endswith("/demo/pods"):
                     payload["items"] = [item for item in payload["items"] if item["metadata"]["name"] != "ok"]
+            elif path.path == "/apis/metrics.k8s.io/v1beta1/namespaces/demo/pods/wait" and self.metrics_available:
+                payload = {"containers": [{"name": "app", "usage": {"cpu": "250m", "memory": "32Mi"}}]}
             elif path.path == "/apis/metrics.k8s.io/v1beta1/nodes" and self.metrics_available:
                 payload = {"items": [
                     {"metadata": {"name": "node-a"}, "usage": {"cpu": "250m", "memory": "512Mi"}},
@@ -191,7 +193,16 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     pytest.fail("The Go helper should serve the Pod detail")
 
                 patch.setattr(service._core, "read_namespaced_pod", unexpected_pod_read)
-                assert service.read_pod("wait", "demo").name == "wait"
+                patch.setattr(service._custom, "get_namespaced_custom_object", unexpected_pod_read)
+                patch.setattr(service._custom, "list_cluster_custom_object", unexpected_pod_read)
+                row = service.read_pod("wait", "demo")
+                assert (row.name, row.cpu_used, row.mem_used) == ("wait", 0.25, 32)
+                assert service.node_usage() == usage
+                API.metrics_available = False
+                row = service.read_pod("wait", "demo")
+                assert (row.cpu_used, row.mem_used) == (-1.0, -1.0)
+                assert service.node_usage() == {}
+                API.metrics_available = True
                 patch.setattr(service._core, "read_namespaced_pod_log", unexpected_pod_read)
                 assert service.read_pod_log("demo", "wait", "app", 2, True, limit_bytes=4) == (
                     "abc\ufffd\n[later bytes cut: the server exceeded the log limit]\n"
