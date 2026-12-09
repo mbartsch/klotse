@@ -187,6 +187,11 @@ class OverviewBackend:
                                  kind=kind, name=name, manifest=manifest)
         return response.get("object")
 
+    def create_resource(self, kubeconfig, context, exec_env, kind, namespace, manifest):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-create",
+                                 kind=kind, manifest=manifest)
+        return response.get("object")
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

@@ -565,6 +565,24 @@ class KubeService:
         """Create a Deployment, DaemonSet, StatefulSet, Pod, ConfigMap or Secret from a manifest (like `kubectl create`);
         returns the stored row."""
         ns = (body.get("metadata") or {}).get("namespace") or "default"
+        metadata = body.get("metadata") or {}
+        backend = getattr(self, "overview_backend", None)
+        if (backend is not None and backend.executable and not self.proxy and metadata.get("name")
+                and not metadata.get("generateName")):
+            # Do not retry a create after an ambiguous response; a second POST could create another object.
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:resource.create", cluster=self._overview_context, wait=wait):
+                result = backend.create_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                 kind, ns, body)
+            if result is not None:
+                obj = getattr(client, f"V1{kind}").from_dict(result)
+                if kind == "Pod":
+                    return map_pod(obj)
+                if kind == "Deployment":
+                    return map_deployment(obj)
+                if kind == "StatefulSet":
+                    return map_statefulset(obj)
+                return SPEC_BY_KIND[kind].mapper(obj)
         if kind == "Pod":
             return map_pod(self._core.create_namespaced_pod(ns, body))
         if kind == "Deployment":

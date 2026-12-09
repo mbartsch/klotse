@@ -168,6 +168,18 @@ func replacementRoute(kind string) (deleteRoute, bool) {
 	return route, ok
 }
 
+func createResourceRoute(kind string) (deleteRoute, bool) {
+	switch kind {
+	case "Pod":
+		return deleteRoute{"", "v1", "pods", true}, true
+	case "Deployment", "StatefulSet", "DaemonSet", "Service", "Ingress", "NetworkPolicy",
+		"Job", "CronJob", "ConfigMap", "Secret":
+		return deletableResources[kind], true
+	default:
+		return deleteRoute{}, false
+	}
+}
+
 func podBucket(pod *core.Pod) string {
 	status := string(pod.Status.Phase)
 	for _, container := range pod.Status.ContainerStatuses {
@@ -876,6 +888,20 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid resource replace request"
 			return out
 		}
+	case "resource-create":
+		route, ok := createResourceRoute(req.Kind)
+		var manifest struct {
+			Metadata struct {
+				Name         string `json:"name"`
+				GenerateName string `json:"generateName"`
+			} `json:"metadata"`
+		}
+		if !ok || !route.namespaced || len(validation.IsDNS1123Label(req.Namespace)) != 0 ||
+			len(req.Manifest) == 0 || json.Unmarshal(req.Manifest, &manifest) != nil ||
+			len(validation.IsDNS1123Subdomain(manifest.Metadata.Name)) != 0 || manifest.Metadata.GenerateName != "" {
+			out.Error = "Invalid resource create request"
+			return out
+		}
 	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -1149,6 +1175,22 @@ func handle(ctx context.Context, req request) response {
 			Timeout(30 * time.Second).Do(ctx).Raw()
 		if replaceErr != nil {
 			setAPIError(&out, replaceErr, "Go could not replace the resource")
+		} else {
+			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "resource-create" {
+		route, _ := createResourceRoute(req.Kind)
+		path := "/apis/" + route.group + "/" + route.version
+		if route.group == "" {
+			path = "/api/" + route.version
+		}
+		path += "/namespaces/" + req.Namespace + "/" + route.plural
+		result, createErr := client.RESTClient().Post().AbsPath(path).Body(req.Manifest).
+			Timeout(30 * time.Second).Do(ctx).Raw()
+		if createErr != nil {
+			setAPIError(&out, createErr, "Go could not create the resource")
 		} else {
 			out.Object = result
 		}
