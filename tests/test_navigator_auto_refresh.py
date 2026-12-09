@@ -11,6 +11,7 @@ def test_the_connected_header_offers_pause_enable_and_restore(qtbot, tmp_path):
     labels = [action.text() for action in connected_menu(window).actions() if action.text()]
     assert labels == ["Turn auto-refresh off for all connected clusters", "Turn auto-refresh on for all connected clusters",
                       "Restore each cluster's previous auto-refresh",
+                      "Disconnect all clusters",
                       "Collapse clusters (show only the cluster list)", "Expand clusters"]
 
 

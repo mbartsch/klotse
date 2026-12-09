@@ -16,6 +16,8 @@ The namespace selector is an editable, searchable combo box. Keep its explicit t
 
 ## Project and local state
 
+- The navigator's Connected header menu offers Disconnect all clusters. It checks for running work before closing any workspace and cancels pending background retries. Clicking a connected cluster row keeps that row available for Ctrl/Shift selection.
+
 Preferences > General owns the persisted application font family and point-size controls. Applying them must update the running Qt application and regenerate theme-scaled styles without replacing the fixed-width fonts used by code and manifest editors.
 
 - Klotse is a native Kubernetes desktop manager: Python + PySide6/Qt Widgets, the Kubernetes Python client and `kubectl`. No web frontend, database or server.

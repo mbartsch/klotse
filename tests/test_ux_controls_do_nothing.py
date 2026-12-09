@@ -1,6 +1,7 @@
 """UX review batch 1 (#495): controls that did nothing, and messages or colours that said the wrong thing."""
 from types import SimpleNamespace as NS
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from klotse.k8s.models import PodRow
@@ -48,12 +49,13 @@ def test_clicking_a_connected_cluster_brings_it_to_the_front(qtbot):
     qtbot.addWidget(nav)
     nav.set_contexts(["prod", "dev"])
     nav.set_state("prod", "connected")
+    nav.show()
     seen = []
     nav.context_clicked.connect(seen.append)
-    nav._on_click(find_item(nav, "prod"), 0)
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(find_item(nav, "prod")).center())
     assert seen == ["prod"]
     seen.clear()
-    nav._on_click(find_item(nav, "dev"), 0)  # not connected: nothing to bring forward
+    qtbot.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(find_item(nav, "dev")).center())
     assert seen == []
 
 
