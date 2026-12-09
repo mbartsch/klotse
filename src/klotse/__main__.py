@@ -3,13 +3,15 @@ import os
 import sys
 from functools import partial
 from threading import Timer
-from time import monotonic
+from time import monotonic, time
 
+import psutil
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QApplication
 
 from . import cli
 from .k8s.client import KubeService
+from .k8s.timing import timings
 from .ui import branding, environment, log_view, theme, watcher
 from .ui.settings_store import default_store
 from .ui.main_window import MainWindow
@@ -74,8 +76,10 @@ def main(argv=None):
         backend = OverviewBackend(None if overview == "python" else overview)
 
     factory = KubeService if backend is None else partial(KubeService, overview_backend=backend)
+    before_splash = time() - psutil.Process().create_time()  # interpreter start, imports and Qt setup
     splash = branding.make_splash()  # building the window and reopening clusters blocks the GUI thread for seconds
     win = MainWindow(factory)  # each open cluster gets its own connection
+    timings.record("phase", "startup.splash", before_splash, **getattr(splash, "startup_info", {}))
     # only the clusters the user asked to remember when exiting; otherwise a clean list
     win.restore_clusters(progress=lambda text: branding.splash_message(splash, text))
     exit_timer = None

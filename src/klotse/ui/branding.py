@@ -57,6 +57,7 @@ def make_splash():
     painter.end()
     splash = QSplashScreen(canvas)
     splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())
+    started = monotonic()
     splash.show()
     # The restore that follows blocks the GUI thread, so the splash must be on screen first: the window manager maps
     # it asynchronously, and a single processEvents() returned before that. Nothing else exists yet that could react.
@@ -65,6 +66,10 @@ def make_splash():
         QApplication.processEvents(QEventLoop.AllEvents, 50)
     splash.repaint()
     QApplication.processEvents()
+    handle = splash.windowHandle()
+    # for the timing log, which only starts with the main window: when the splash reached the screen, and on what
+    splash.startup_info = {"platform": QApplication.platformName(), "exposed": bool(handle and handle.isExposed()),
+                           "wait": round(monotonic() - started, 3)}
     return splash
 
 
