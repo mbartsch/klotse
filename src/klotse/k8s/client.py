@@ -1337,6 +1337,18 @@ class KubeService:
 
     @mutating
     def delete_node(self, name, uid, force=False):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:node.delete", cluster=self._overview_context, wait=wait):
+                    backend.delete_node(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                        name, uid, force)
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         # Do not delete a replacement node that reused the selected node's name.
         self._core.delete_node(name, body=client.V1DeleteOptions(
             preconditions=client.V1Preconditions(uid=uid),

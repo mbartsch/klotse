@@ -53,6 +53,8 @@ type request struct {
 	Unschedulable                   bool
 	Replicas                        int64
 	Suspend                         bool
+	UID                             string
+	Force                           bool
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -727,6 +729,11 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid CronJob suspend request"
 			return out
 		}
+	case "node-delete":
+		if len(validation.IsDNS1123Subdomain(req.Name)) != 0 || req.UID == "" {
+			out.Error = "Invalid node delete request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -885,6 +892,18 @@ func handle(ctx context.Context, req request) response {
 		err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).Do(ctx).Error()
 		if err != nil {
 			setAPIError(&out, err, "Go could not update CronJob suspend state")
+		}
+		return out
+	}
+	if req.Resource == "node-delete" {
+		uid := types.UID(req.UID)
+		options := &meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}}
+		if req.Force {
+			grace, propagation := int64(0), meta.DeletePropagationBackground
+			options.GracePeriodSeconds, options.PropagationPolicy = &grace, &propagation
+		}
+		if err = client.Nodes().Delete(ctx, req.Name, *options); err != nil {
+			setAPIError(&out, err, "Go could not delete the node")
 		}
 		return out
 	}

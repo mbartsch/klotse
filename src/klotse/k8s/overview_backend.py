@@ -144,6 +144,10 @@ class OverviewBackend:
         self._request(kubeconfig, context, namespace, 1, exec_env, resource="cronjob-suspend",
                       name=name, suspend=suspend)
 
+    def delete_node(self, kubeconfig, context, exec_env, name, uid, force):
+        self._request(kubeconfig, context, None, 1, exec_env, resource="node-delete",
+                      name=name, uid=uid, force=force)
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]
