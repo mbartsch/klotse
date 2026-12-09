@@ -2295,6 +2295,12 @@ class KubeService:
             pass
         return row
 
+    def read_persistent_volume(self, name):
+        """Raw PersistentVolume manifest for plugin enrichment."""
+        volume = self._read_typed_object("", "persistentvolumes", "PersistentVolume", name, None,
+                                         self._core.read_persistent_volume)
+        return self._api_client.sanitize_for_serialization(volume)
+
     def _pod_metrics(self, name, namespace):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:

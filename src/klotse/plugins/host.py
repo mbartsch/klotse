@@ -89,10 +89,13 @@ class PluginHost(QObject):
     updated = Signal(str)  # the cache gained values for this kind: tables should repaint their plugin columns
     overview_updated = Signal()  # the Overview cards (or their values) changed
 
-    def __init__(self, manager, context, run, clock=monotonic, parent=None, api_client=None):
+    def __init__(
+        self, manager, context, run, clock=monotonic, parent=None, api_client=None, read_persistent_volume=None
+    ):
         super().__init__(parent)
         self.manager, self.context, self._run, self._clock = manager, context, run, clock
         self.api_client = api_client
+        self.read_persistent_volume = read_persistent_volume
         self._cache = {}  # (plugin id, kind, resource key) -> (uid, {attribute: value}, asked again at or None)
         self._busy = set()  # (plugin id, kind) with a request in flight
         self._retry_at = {}  # (plugin id, kind) -> not before this time
@@ -148,7 +151,8 @@ class PluginHost(QObject):
         self._busy.add(slot)
         self._inflight[slot] = {(info.key, info.uid) for info in due}
         request = EnrichRequest(plugin.id, kind, self.context, due, self.manager.settings_for(plugin.id, self.context),
-                                cache_dir=self.manager.cache_dir(plugin.id), api_client=self.api_client)
+                                cache_dir=self.manager.cache_dir(plugin.id), api_client=self.api_client,
+                                read_persistent_volume=self.read_persistent_volume)
 
         def again():
             self._busy.discard(slot)

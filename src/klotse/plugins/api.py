@@ -38,7 +38,7 @@ Preferences -> Plugins. A problem (an exception) is shown to the user and, for c
 import re
 from dataclasses import dataclass, field
 
-API_VERSION = 14  # 14: Plugin.cloud (one Cloud setting per cluster, owned by Klotse). 13: metric sources (extra series in Usage history, read by metrics()). 12: process_environment (variables for the kubectl, helm and terminal processes of a cluster). 11: cluster sources (Add clusters from the cloud). 10: plugin column presets. 9: enrichment receives the cluster ApiClient factory. 8: required manifests and deferred asynchronous loading. 7: password settings. 1: columns. 2: actions. 3: enrich() can warn, a cache folder. 4: multi-line settings. 5: Overview cards. 6: cluster settings.
+API_VERSION = 15  # 15: Go-backed PersistentVolume reads in enrichment requests. 14: Plugin.cloud (one Cloud setting per cluster, owned by Klotse). 13: metric sources (extra series in Usage history, read by metrics()). 12: process_environment (variables for the kubectl, helm and terminal processes of a cluster). 11: cluster sources (Add clusters from the cloud). 10: plugin column presets. 9: enrichment receives the cluster ApiClient factory. 8: required manifests and deferred asynchronous loading. 7: password settings. 1: columns. 2: actions. 3: enrich() can warn, a cache folder. 4: multi-line settings. 5: Overview cards. 6: cluster settings.
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
@@ -179,6 +179,7 @@ class EnrichRequest:
     cache_dir: object = None
     warnings: list = field(default_factory=list)
     api_client: object = None  # optional callable: cluster ApiClient, used only on the enrichment worker
+    read_persistent_volume: object = None  # optional callback returning a serialized PV manifest
 
     def warn(self, text):
         if text not in self.warnings:

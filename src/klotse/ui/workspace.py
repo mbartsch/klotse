@@ -315,8 +315,12 @@ class ClusterWorkspace(QMainWindow):
 
         # Plugins (see klotse.plugins): extra columns on the tables, filled in off the GUI thread. None = no plugins.
         self.plugins = plugins
-        self.plugin_host = PluginHost(plugins, context, self._run, parent=self,
-                                      api_client=lambda: self.service.api_client()) if plugins is not None else None
+        self.plugin_host = (
+            PluginHost(plugins, context, self._run, parent=self,
+                       api_client=lambda: self.service.api_client(),
+                       read_persistent_volume=self.service.read_persistent_volume)
+            if plugins is not None else None
+        )
         self.plugin_runner = PluginActionRunner(self) if plugins is not None else None
         self._build_views()
         self.apply_label_columns()

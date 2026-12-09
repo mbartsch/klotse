@@ -343,7 +343,8 @@ class AwsPlugin(Plugin):
         if request.kind == "PersistentVolumeClaim":
             name = (raw.get("spec") or {}).get("volumeName")
             factory = getattr(request, "api_client", None)
-            if not name or factory is None:
+            read_persistent_volume = getattr(request, "read_persistent_volume", None)
+            if not name or (read_persistent_volume is None and factory is None):
                 return []
             from time import monotonic
             key = (request.context, resource.key, resource.uid, name)
@@ -352,9 +353,12 @@ class AwsPlugin(Plugin):
             if cached and monotonic() < cached[0]:
                 raw = cached[1]
             else:
-                from kubernetes.client import CoreV1Api
-                client = factory()
-                raw = client.sanitize_for_serialization(CoreV1Api(client).read_persistent_volume(name))
+                if read_persistent_volume is not None:
+                    raw = read_persistent_volume(name)
+                else:
+                    from kubernetes.client import CoreV1Api
+                    client = factory()
+                    raw = client.sanitize_for_serialization(CoreV1Api(client).read_persistent_volume(name))
                 claim = (raw.get("spec") or {}).get("claimRef") or {}
                 if claim and (claim.get("name") != resource.name or claim.get("namespace") != resource.namespace or
                               (claim.get("uid") and resource.uid and claim["uid"] != resource.uid)):
