@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import os
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -36,6 +36,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
         metrics_available = True
         owner_children = False
         phase_counts = False
+        watch_versions = []
 
         def log_message(self, *_):
             pass
@@ -174,9 +175,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 payload = {"kind": "Table", "columnDefinitions": [{"name": "Type"}, {"name": "Data"}],
                            "rows": [{"cells": ["Opaque", 1], "object": {"metadata": {"name": "sample"},
                                                                         "data": {"example": "synthetic"}}}]}
+            elif path.path == "/api/v1/namespaces/demo/secrets" and options.get("watch") == ["true"]:
+                assert self.headers["Accept"] == "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+                assert options["resourceVersion"] == ["64"]
+                payload = {"type": "ADDED", "object": {"metadata": {"resourceVersion": "65"}}}
             elif path.path == "/api/v1/namespaces/demo/secrets":
                 assert self.headers["Accept"] == "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
-                payload = {"metadata": {}, "items": [{"metadata": {"name": "sample", "namespace": "demo"},
+                payload = {"metadata": {"resourceVersion": "64"}, "items": [{"metadata": {"name": "sample", "namespace": "demo"},
                                                        "data": {"example": "c3ludGhldGlj"}}]}
             elif path.path == "/api/v1/namespaces/demo/services":
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "web", "namespace": "demo"}}]}
@@ -196,10 +201,19 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path == "/api/v1/nodes/node-a":
                 payload = {"metadata": {"name": "node-a"},
                            "status": {"addresses": [{"type": "InternalIP", "address": "192.0.2.1"}]}}
+            elif path.path == "/api/v1/nodes" and options.get("watch") == ["true"]:
+                version = options["resourceVersion"][0]
+                API.watch_versions.append(version)
+                assert options["timeoutSeconds"] == ["1"]
+                if version == "42":
+                    payload = {"type": "BOOKMARK", "object": {"metadata": {"resourceVersion": "43"}}}
+                else:
+                    payload = {"type": "MODIFIED", "object": {"metadata": {"resourceVersion": "44"}}}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
-                    "kind": "NodeList", "apiVersion": "v1", "metadata": {} if second else {"continue": "two"},
+                    "kind": "NodeList", "apiVersion": "v1",
+                    "metadata": {"resourceVersion": "42", **({} if second else {"continue": "two"})},
                     "items": [{
                         "metadata": {"name": "node-b" if second else "node-a", "labels": {"topology.kubernetes.io/zone": "zone-a"}},
                         "spec": {"unschedulable": second},
@@ -297,6 +311,25 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.discovery_resources("example.test", "v1")[0].name == "widgets/status"
                 assert service.discovery_resources("", "v1")[0].namespaced
                 assert ("example.test", "v1") in service.served_api_versions()
+
+                fn, args = service.watch_targets("nodes")[0]
+                stop = Event()
+                changes = service.watch_changes_for_view(fn, args, stop, timeout=1)
+                try:
+                    assert next(changes) == "MODIFIED"
+                    assert API.watch_versions == ["42", "43"]
+                finally:
+                    stop.set()
+                    changes.close()
+
+                fn, args = service.watch_targets("secrets", "demo")[0]
+                stop = Event()
+                changes = service.watch_changes_for_view(fn, args, stop, timeout=1)
+                try:
+                    assert next(changes) == "ADDED"
+                finally:
+                    stop.set()
+                    changes.close()
                 patch.setattr(service, "_get_text", unexpected_discovery)
                 assert service._server_metrics() == "# server metrics\n"
                 assert service.openapi_document("/openapi/v3/api/v1")["openapi"] == "3.0.0"

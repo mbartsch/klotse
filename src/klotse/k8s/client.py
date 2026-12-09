@@ -1297,10 +1297,82 @@ class KubeService:
             return [(getattr(api, f"list_{spec.snake}"), ())]
         return [scoped(api, spec.snake)]
 
+    def watch_changes_for_view(self, fn, args, stop, timeout=20):
+        backend = self.overview_backend
+        if backend is None or not backend.executable or self.proxy:
+            return self.watch_changes(fn, args, stop, timeout)
+        target = self._go_watch_target(fn, args)
+        if target is None:
+            return self.watch_changes(fn, args, stop, timeout)
+        group, version, plural, namespace = target
+
+        def watch_go(resource_version, seconds):
+            return backend.watch(self.kubeconfig, self._overview_context, namespace, self._overview_exec_env,
+                                 group, version, plural, resource_version, seconds)
+
+        return self.watch_changes(fn, args, stop, timeout, go_watch=watch_go)
+
+    def _go_watch_target(self, fn, args):
+        api = getattr(fn, "__self__", None)
+        if api is getattr(self, "_custom", None):
+            if getattr(fn, "__name__", "") == "list_namespaced_custom_object" and len(args) >= 4:
+                return args[0], args[1], args[3], args[2]
+            if getattr(fn, "__name__", "") == "list_cluster_custom_object" and len(args) >= 3:
+                return args[0], args[1], args[2], None
+            return None
+
+        api_key = next((key for key, candidate in self._apis.items() if candidate is api), None)
+        groups = {"core": "", "apps": "apps", "batch": "batch", "net": "networking.k8s.io",
+                  "storage": "storage.k8s.io", "ext": "apiextensions.k8s.io", "rbac": "rbac.authorization.k8s.io",
+                  "autoscaling": "autoscaling", "policy": "policy", "scheduling": "scheduling.k8s.io",
+                  "admission": "admissionregistration.k8s.io", "discovery": "discovery.k8s.io",
+                  "coordination": "coordination.k8s.io"}
+        if api_key not in groups:
+            return None
+
+        method = getattr(fn, "__name__", "")
+        namespace = None
+        if method.startswith("list_namespaced_"):
+            snake, namespace = method[len("list_namespaced_"):], args[0] if args else None
+        elif method.startswith("list_") and method.endswith("_for_all_namespaces"):
+            snake = method[len("list_"):-len("_for_all_namespaces")]
+        elif method.startswith("list_"):
+            snake = method[len("list_"):]
+        else:
+            return None
+
+        plural = {"node": "nodes", "namespace": "namespaces", "pod": "pods",
+                  "deployment": "deployments", "replica_set": "replicasets", "stateful_set": "statefulsets"}.get(snake)
+        if plural is None:
+            plural = next((key for key, spec in SPEC_BY_KEY.items()
+                           if spec.api == api_key and spec.snake == snake), None)
+        if plural is None:
+            return None
+        return groups[api_key], {"autoscaling": "v2"}.get(api_key, "v1"), plural, namespace
+
     @staticmethod
-    def watch_changes(fn, args, stop, timeout=20):
+    def watch_changes(fn, args, stop, timeout=20, *, go_watch=None):
         """Yield one item per change event of fn(*args) until `stop` is set. Starts from the current list
         version, resumes after each server-side timeout, and restarts from a fresh version after a 410 Gone."""
+        if go_watch is not None:
+            version = None
+            while not stop.is_set():
+                try:
+                    event = go_watch(version, timeout)
+                except Exception:
+                    if stop.is_set():
+                        return
+                    yield from KubeService.watch_changes(fn, args, stop, timeout)
+                    return
+                if stop.is_set():
+                    return
+                if event.get("type") == "ERROR":
+                    version = None
+                    continue
+                version = event.get("resourceVersion") or version
+                if event.get("type") and event["type"] != "BOOKMARK":
+                    yield event["type"]
+            return
         version = None
         while not stop.is_set():
             try:

@@ -28,6 +28,7 @@ const (
 	maxProblems   = 500
 	maxResponse   = 32 << 20
 	maxConcurrent = 8 // requests run at once for all clusters; overview_backend.TOTAL must match
+	maxWatches    = 16
 )
 
 type request struct {
@@ -41,6 +42,8 @@ type request struct {
 	SinceSeconds                    *int64
 	Timestamps, Follow              bool
 	Previous                        bool
+	ResourceVersion                 string
+	TimeoutSeconds                  int64
 	Version                         int
 	ID                              int
 	Kubeconfig                      string
@@ -63,21 +66,23 @@ type summary struct {
 }
 
 type response struct {
-	Continue   string             `json:"continue,omitempty"`
-	Text       *string            `json:"text,omitempty"`
-	Log        *[]byte            `json:"log,omitempty"`
-	Version    int                `json:"version"`
-	ID         int                `json:"id"`
-	Summary    *summary           `json:"summary,omitempty"`
-	Namespaces *[]string          `json:"namespaces,omitempty"`
-	Nodes      *[]core.Node       `json:"nodes,omitempty"`
-	Events     *eventSummary      `json:"events,omitempty"`
-	Metrics    json.RawMessage    `json:"metrics,omitempty"`
-	Workloads  map[string]int     `json:"workloads,omitempty"`
-	Items      *[]json.RawMessage `json:"items,omitempty"`
-	Object     json.RawMessage    `json:"object,omitempty"`
-	Error      string             `json:"error,omitempty"`
-	Status     int32              `json:"status,omitempty"`
+	Continue        string             `json:"continue,omitempty"`
+	Text            *string            `json:"text,omitempty"`
+	Log             *[]byte            `json:"log,omitempty"`
+	Version         int                `json:"version"`
+	ID              int                `json:"id"`
+	Summary         *summary           `json:"summary,omitempty"`
+	Namespaces      *[]string          `json:"namespaces,omitempty"`
+	Nodes           *[]core.Node       `json:"nodes,omitempty"`
+	Events          *eventSummary      `json:"events,omitempty"`
+	Metrics         json.RawMessage    `json:"metrics,omitempty"`
+	Workloads       map[string]int     `json:"workloads,omitempty"`
+	Items           *[]json.RawMessage `json:"items,omitempty"`
+	Object          json.RawMessage    `json:"object,omitempty"`
+	Error           string             `json:"error,omitempty"`
+	Status          int32              `json:"status,omitempty"`
+	WatchType       string             `json:"watchType,omitempty"`
+	ResourceVersion string             `json:"resourceVersion,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -340,6 +345,70 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 	}
 }
 
+func watchResource(ctx context.Context, client *coreclient.CoreV1Client, req request, out *response) {
+	path := resourcePath(req)
+	acceptList, acceptWatch := "application/json", "application/json"
+	if req.Group == "" && req.Plural == "secrets" {
+		acceptList = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
+		acceptWatch = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+	}
+	resourceVersion := req.ResourceVersion
+	if resourceVersion == "" {
+		data, err := client.RESTClient().Get().AbsPath(path).Param("limit", "1").
+			SetHeader("Accept", acceptList).DoRaw(ctx)
+		if err != nil {
+			setAPIError(out, err, "Go overview could not read the initial watch version")
+			return
+		}
+		var listed struct {
+			Metadata struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(data, &listed); err != nil {
+			out.Error = "Go overview received an invalid initial watch list"
+			return
+		}
+		resourceVersion = listed.Metadata.ResourceVersion
+	}
+	watchCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutSeconds+5)*time.Second)
+	defer cancel()
+	stream, err := client.RESTClient().Get().AbsPath(path).Param("watch", "true").
+		Param("resourceVersion", resourceVersion).Param("timeoutSeconds", strconv.FormatInt(req.TimeoutSeconds, 10)).
+		Param("allowWatchBookmarks", "true").SetHeader("Accept", acceptWatch).Stream(watchCtx)
+	if err != nil {
+		setAPIError(out, err, "Go overview could not start a resource watch")
+		return
+	}
+	defer stream.Close()
+	var event struct {
+		Type   string `json:"type"`
+		Object struct {
+			Metadata struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		} `json:"object"`
+	}
+	if err := json.NewDecoder(stream).Decode(&event); err != nil {
+		if errors.Is(err, io.EOF) {
+			out.ResourceVersion = resourceVersion
+			return
+		}
+		setAPIError(out, err, "Go overview could not read a resource watch event")
+		return
+	}
+	out.WatchType = event.Type
+	out.ResourceVersion = event.Object.Metadata.ResourceVersion
+}
+
+func setAPIError(out *response, err error, message string) {
+	out.Error = message
+	var status *apierrors.StatusError
+	if errors.As(err, &status) {
+		out.Status = status.ErrStatus.Code
+	}
+}
+
 const maxPodLogBytes = 8 << 20
 
 func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]byte, error) {
@@ -514,6 +583,13 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid resource name for Go read"
 			return out
 		}
+	case "resource-watch":
+		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			req.TimeoutSeconds < 1 || req.TimeoutSeconds > 60 {
+			out.Error = "Invalid Go resource watch request"
+			return out
+		}
 	default:
 		out.Error = "Unknown Go overview resource"
 		return out
@@ -525,6 +601,10 @@ func handle(ctx context.Context, req request) response {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	if req.Resource == "resource-watch" {
+		watchResource(ctx, client, req, &out)
+		return out
+	}
 	resource := "Pods"
 	if req.Resource == "namespaces" {
 		resource = "Namespaces"
@@ -691,26 +771,48 @@ func serve(input io.Reader, output io.Writer) {
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	var write sync.Mutex
 	slots := make(chan struct{}, maxConcurrent)
+	watches := make(chan struct{}, maxWatches)
 	for scanner.Scan() {
 		var req request
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
 			return
 		}
+		if req.Resource == "resource-watch" {
+			select {
+			case watches <- struct{}{}:
+				go func() {
+					defer func() { <-watches }()
+					if !writeResponse(output, &write, handle(ctx, req), req.ID) {
+						cancel()
+					}
+				}()
+			default:
+				if !writeResponse(output, &write, response{Version: protocol, ID: req.ID,
+					Error: "Go overview watch limit reached"}, req.ID) {
+					cancel()
+				}
+			}
+			continue
+		}
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots }()
-			result := handle(ctx, req)
-			line, err := json.Marshal(result)
-			if err != nil || len(line) > maxResponse {
-				line, _ = json.Marshal(response{Version: protocol, ID: req.ID, Error: "Go overview response exceeded its limit"})
-			}
-			write.Lock()
-			defer write.Unlock()
-			if _, err := output.Write(append(line, '\n')); err != nil {
+			if !writeResponse(output, &write, handle(ctx, req), req.ID) {
 				cancel()
 			}
 		}()
 	}
+}
+
+func writeResponse(output io.Writer, write *sync.Mutex, result response, id int) bool {
+	line, err := json.Marshal(result)
+	if err != nil || len(line) > maxResponse {
+		line, _ = json.Marshal(response{Version: protocol, ID: id, Error: "Go overview response exceeded its limit"})
+	}
+	write.Lock()
+	defer write.Unlock()
+	_, err = output.Write(append(line, '\n'))
+	return err == nil
 }
 
 func main() {

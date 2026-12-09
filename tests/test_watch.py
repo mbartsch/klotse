@@ -27,6 +27,20 @@ def test_watch_targets_per_view():
     assert svc.watch_targets("no-such-view") == []
 
 
+def test_go_watch_target_uses_the_client_api_group_and_version():
+    class Autoscaling:
+        def list_namespaced_horizontal_pod_autoscaler(self, namespace):
+            pass
+
+    svc = KubeService()
+    api = Autoscaling()
+    svc._apis = {"autoscaling": api}
+    svc._custom = object()
+    assert svc._go_watch_target(api.list_namespaced_horizontal_pod_autoscaler, ("demo",)) == (
+        "autoscaling", "v2", "horizontalpodautoscalers", "demo"
+    )
+
+
 def run_stream(monkeypatch, scripts, stop=None):
     """Drive watch_changes with scripted watch streams; returns (yielded types, kwargs of each stream call)."""
     stop = stop or Event()
@@ -69,6 +83,29 @@ def test_watch_changes_stops_when_flag_set(monkeypatch):
     stop.set()
     seen, calls = run_stream(monkeypatch, [[{"type": "ADDED", "object": obj("1")}]], stop)
     assert seen == [] and calls == []
+
+
+def test_watch_changes_falls_back_to_python_after_go_error(monkeypatch):
+    stop = Event()
+    calls = []
+
+    class FakeWatch:
+        def stream(self, fn, *args, **kwargs):
+            calls.append(kwargs)
+            yield {"type": "ADDED", "object": obj("101")}
+            stop.set()
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(module.watch, "Watch", FakeWatch)
+
+    def failed_go_watch(*_args):
+        raise RuntimeError("helper unavailable")
+
+    fn = lambda *a, **kw: obj("100")  # noqa: E731
+    assert list(KubeService.watch_changes(fn, (), stop, timeout=1, go_watch=failed_go_watch)) == ["ADDED"]
+    assert calls[0]["resource_version"] == "100"
 
 
 class WatchService:

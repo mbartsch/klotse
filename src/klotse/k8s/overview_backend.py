@@ -219,6 +219,12 @@ class OverviewBackend:
                                  labelSelector=selector, **{"continue": token or ""})
         return {"items": response["items"], "metadata": {"continue": response.get("continue")}}
 
+    def watch(self, kubeconfig, context, namespace, exec_env, group, version, plural, resource_version, timeout):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-watch",
+                                 group=group, apiVersion=version, plural=plural,
+                                 resourceVersion=resource_version or "", timeoutSeconds=timeout)
+        return {"type": response.get("watchType"), "resourceVersion": response.get("resourceVersion")}
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:

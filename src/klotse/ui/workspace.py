@@ -1151,8 +1151,9 @@ class ClusterWorkspace(QMainWindow):
             found = targets(*wanted)
         except Exception:
             return  # not watchable: the periodic reload covers it
+        watch_changes = getattr(self.service, "watch_changes_for_view", self.service.watch_changes)
         for fn, args in found:
-            watcher = ChangeWatcher(lambda stop, f=fn, a=args: self.service.watch_changes(f, a, stop))
+            watcher = ChangeWatcher(lambda stop, f=fn, a=args: watch_changes(f, a, stop))
             watcher.changed.connect(self._watch_timer.start)
             self._watchers.append(watcher)
             watcher.start()
