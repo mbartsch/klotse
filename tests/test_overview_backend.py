@@ -334,6 +334,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_service_account_for_all_namespaces", unexpected_custom_list)
                 assert service.list_service_account_names() == [("demo", "robot")]
                 assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
+                assert service.list_secret_names("demo") == ["sample"]
+                assert service.list_configmap_names("demo") == ["first", "second"]
                 with monkeypatch.context() as audit:
                     for method in ("list_pods_for_analysis", "list_deployments", "list_statefulsets", "list_resource"):
                         audit.setattr(service, method, lambda *_args, **_kwargs: [])

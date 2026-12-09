@@ -900,14 +900,16 @@ class KubeService:
         """Names of the secrets in a namespace, for the service account editor's pickers. Only metadata is requested
         from the API server (PartialObjectMetadataList), so no secret data is transferred. A client that cannot send
         the header makes this fail rather than download the secrets."""
-        return self._metadata_names(self._core.list_namespaced_secret, namespace)
+        return self._metadata_names("secrets", self._core.list_namespaced_secret, namespace)
 
     def list_configmap_names(self, namespace):
         """Names of the config maps in a namespace (metadata only, like the secret names)."""
-        return self._metadata_names(self._core.list_namespaced_config_map, namespace)
+        return self._metadata_names("configmaps", self._core.list_namespaced_config_map, namespace)
 
-    @staticmethod
-    def _metadata_names(list_fn, namespace):
+    def _metadata_names(self, plural, list_fn, namespace):
+        items = self._go_metadata_list(plural, namespace, None, None) if plural else None
+        if items is not None:
+            return [item["metadata"]["name"] for item in items]
         accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
         names, token = [], None
         while True:
@@ -924,7 +926,7 @@ class KubeService:
         (PartialObjectMetadataList): a CRD object carries its whole OpenAPI schema and can be very large, but its name is
         `<plural>.<group>`, which is all this needs."""
         api = self._apis["ext"]
-        names = self._metadata_names(lambda _ns, **kw: api.list_custom_resource_definition(**kw), None)
+        names = self._metadata_names(None, lambda _ns, **kw: api.list_custom_resource_definition(**kw), None)
         groups = {}
         for name in names:
             group = name.partition(".")[2]
