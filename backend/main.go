@@ -30,6 +30,9 @@ const (
 )
 
 type request struct {
+	Container                       string
+	TailLines, LimitBytes           int64
+	Previous                        bool
 	Version                         int
 	ID                              int
 	Kubeconfig                      string
@@ -52,6 +55,7 @@ type summary struct {
 }
 
 type response struct {
+	Log        *[]byte            `json:"log,omitempty"`
 	Version    int                `json:"version"`
 	ID         int                `json:"id"`
 	Summary    *summary           `json:"summary,omitempty"`
@@ -299,6 +303,29 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 	}
 }
 
+const maxPodLogBytes = 8 << 20
+
+func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	options := &core.PodLogOptions{Container: req.Container, TailLines: &req.TailLines, Previous: req.Previous}
+	limit := int64(maxPodLogBytes)
+	if req.LimitBytes > 0 {
+		options.LimitBytes = &req.LimitBytes
+		limit = req.LimitBytes
+	}
+	stream, err := client.Pods(req.Namespace).GetLogs(req.Name, options).Stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(io.LimitReader(stream, limit+1))
+	if err == nil && req.LimitBytes == 0 && int64(len(data)) > limit {
+		return nil, errors.New("pod log exceeds the Go response limit")
+	}
+	return &data, err
+}
+
 func handle(ctx context.Context, req request) response {
 	out := response{Version: protocol, ID: req.ID}
 	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
@@ -312,6 +339,12 @@ func handle(ctx context.Context, req request) response {
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
 	case "api-groups":
+	case "pod-log":
+		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+			req.TailLines < 0 || req.LimitBytes < 0 || req.LimitBytes > maxPodLogBytes {
+			out.Error = "Invalid Go Pod log request"
+			return out
+		}
 	case "api-resources", "openapi":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 {
@@ -428,6 +461,9 @@ func handle(ctx context.Context, req request) response {
 			out.Object = nil
 			err = errors.New("invalid JSON document")
 		}
+	} else if req.Resource == "pod-log" {
+		resource = "Pod log"
+		out.Log, err = podLog(ctx, client, req)
 	} else if req.Resource == "resource-get" {
 		resource = "Resource"
 		out.Object, err = client.RESTClient().Get().AbsPath(resourcePath(req) + "/" + req.Name).

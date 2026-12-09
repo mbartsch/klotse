@@ -1,5 +1,6 @@
 """Opt-in local process for Overview reads, shared by every cluster."""
 
+import base64
 import json
 import subprocess
 from concurrent.futures import Future
@@ -86,6 +87,12 @@ class OverviewBackend:
     def openapi(self, kubeconfig, context, exec_env, group, version):
         return self._request(kubeconfig, context, None, 1, exec_env, resource="openapi",
                              group=group, apiVersion=version)["object"]
+
+    def pod_log(self, kubeconfig, context, exec_env, namespace, pod, container, tail, previous, limit_bytes):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="pod-log",
+                                 name=pod, container=container or "", tailLines=tail, previous=previous,
+                                 limitBytes=limit_bytes or 0)
+        return base64.b64decode(response["log"], validate=True)
 
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()

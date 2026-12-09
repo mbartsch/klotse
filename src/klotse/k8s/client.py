@@ -1695,22 +1695,36 @@ class KubeService:
 
     def read_pod_log(self, namespace, pod, container, tail=500, previous=False, *, limit_bytes=None):
         """The last `tail` lines of one container's log as text (not streamed), or of its previous run. Looking only."""
+        if limit_bytes is not None and (not isinstance(limit_bytes, int) or limit_bytes <= 0):
+            raise ValueError("limit_bytes must be a positive integer")
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy and type(tail) is int:
+            try:
+                with backend.slots, timings.timed("api-read", "go:pod-log", cluster=self._overview_context):
+                    data = backend.pod_log(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                           namespace, pod, container, tail, previous, limit_bytes)
+                return self._pod_log_text(data, limit_bytes)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
         options = dict(container=container, tail_lines=tail, previous=previous, _request_timeout=60)
         if limit_bytes is None:
             return self._core.read_namespaced_pod_log(pod, namespace, **options) or ""
-        if not isinstance(limit_bytes, int) or limit_bytes <= 0:
-            raise ValueError("limit_bytes must be a positive integer")
         response = self._core.read_namespaced_pod_log(pod, namespace, limit_bytes=limit_bytes,
                                                       _preload_content=False, **options)
         try:
             # Even a server ignoring limit_bytes must not make the client allocate an unbounded body.
             data = response.read(limit_bytes + 1)
-            truncated = len(data) > limit_bytes
-            text = data[:limit_bytes].decode("utf-8", "replace")
-            return text + ("\n[later bytes cut: the server exceeded the log limit]\n" if truncated else "")
+            return self._pod_log_text(data, limit_bytes)
         finally:
             response.close()
             response.release_conn()
+
+    @staticmethod
+    def _pod_log_text(data, limit_bytes):
+        text = data[:limit_bytes].decode("utf-8", "replace")
+        if limit_bytes is not None and len(data) > limit_bytes:
+            text += "\n[later bytes cut: the server exceeded the log limit]\n"
+        return text
 
     def rbac_data(self):
         """{roles, clusterroles, rolebindings, clusterrolebindings: [manifests], missing: [kinds that could not be read]} for the

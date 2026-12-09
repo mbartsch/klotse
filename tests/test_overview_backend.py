@@ -41,6 +41,14 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             path = urlsplit(self.path)
             options = parse_qs(path.query)
             status = 200
+            if path.path == "/api/v1/namespaces/demo/pods/wait/log":
+                assert options["container"] == ["app"] and options["tailLines"] == ["2"]
+                assert options["previous"] == ["true"] and options["limitBytes"] == ["4"]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"abc\xfflater")
+                return
             if path.path == "/api/v1/namespaces/denied/pods":
                 status = 403
                 payload = {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": status}
@@ -184,6 +192,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
 
                 patch.setattr(service._core, "read_namespaced_pod", unexpected_pod_read)
                 assert service.read_pod("wait", "demo").name == "wait"
+                patch.setattr(service._core, "read_namespaced_pod_log", unexpected_pod_read)
+                assert service.read_pod_log("demo", "wait", "app", 2, True, limit_bytes=4) == (
+                    "abc\ufffd\n[later bytes cut: the server exceeded the log limit]\n"
+                )
             with monkeypatch.context() as patch:
                 def unexpected_custom_list(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve the custom resource list")
