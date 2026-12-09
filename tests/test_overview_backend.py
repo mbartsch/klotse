@@ -44,6 +44,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             if path.path == "/api/v1/namespaces/denied/pods":
                 status = 403
                 payload = {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": status}
+            elif path.path == "/api/v1/namespaces/demo/pods/wait":
+                payload = pod("wait", "Pending")
             elif path.path in ("/api/v1/pods", "/api/v1/namespaces/demo/pods"):
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -151,6 +153,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service._overview_context = "fake"
             service._overview_exec_env = {}
             with monkeypatch.context() as patch:
+                def unexpected_pod_read(*_args, **_kwargs):
+                    pytest.fail("The Go helper should serve the Pod detail")
+
+                patch.setattr(service._core, "read_namespaced_pod", unexpected_pod_read)
+                assert service.read_pod("wait", "demo").name == "wait"
+            with monkeypatch.context() as patch:
                 def unexpected_custom_list(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve the custom resource list")
 
@@ -217,6 +225,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            assert service.read_pod("wait", "demo").name == "wait"
             rows = service.list_resource("configmaps", "demo", label_selector="team=one")
             assert [row.name for row in rows] == ["first", "second"]
             assert service._cluster_overview_namespaces() == namespaces

@@ -994,7 +994,8 @@ class KubeService:
         api, snake, _ = self._related_api(owner.kind)
         reader = getattr(api, f"read_namespaced_{snake}")
         try:
-            obj = reader(owner.name, owner.namespace, _request_timeout=15)
+            obj = self._read_typed_object("apps" if owner.kind != "Job" else "batch", snake.replace("_", "") + "s",
+                                          owner.kind, owner.name, owner.namespace, reader)
         except ApiException as error:
             if error.status != 404:
                 raise
@@ -1638,7 +1639,7 @@ class KubeService:
 
     def read_pod(self, name, namespace):
         """One pod, freshly read (for a pod's own tab)."""
-        row = map_pod(self._core.read_namespaced_pod(name, namespace, _request_timeout=15))
+        row = map_pod(self._read_typed_object("", "pods", "Pod", name, namespace, self._core.read_namespaced_pod))
         try:  # just this pod's metrics; any failure leaves usage unknown
             item = self._custom.get_namespaced_custom_object(
                 "metrics.k8s.io", "v1beta1", namespace, "pods", name, _request_timeout=10)
@@ -2073,12 +2074,27 @@ class KubeService:
                      for bucket, problems in result["problems"].items()}
             return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
 
+    def _read_typed_object(self, group, plural, kind, name, namespace, reader):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-read", "go:get." + plural, cluster=self._overview_context):
+                    item = backend.resource(self.kubeconfig, self._overview_context, namespace,
+                                            self._overview_exec_env, group, "v1", plural, name)
+                return self._deserialize_go_object(item, "V1" + kind)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        return reader(name, namespace, _request_timeout=15)
+
     def _deserialize_overview(self, items, list_type):
+        return self._deserialize_go_object({"items": items}, list_type).items
+
+    def _deserialize_go_object(self, payload, model):
         deserialize = self._api_client.deserialize
-        data = json.dumps({"items": items})
+        data = json.dumps(payload)
         if "content_type" in inspect.signature(deserialize).parameters:
-            return deserialize(data, list_type, "application/json").items
-        return deserialize(SimpleNamespace(data=data), list_type).items
+            return deserialize(data, model, "application/json")
+        return deserialize(SimpleNamespace(data=data), model)
 
     def _cluster_overview_nodes(self):
         backend = self.overview_backend

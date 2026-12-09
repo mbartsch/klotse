@@ -74,6 +74,10 @@ class OverviewBackend:
                              group=group, apiVersion=version, plural=plural,
                              labelSelector=label_selector or "", fieldSelector=field_selector or "")["items"]
 
+    def resource(self, kubeconfig, context, namespace, exec_env, group, version, plural, name):
+        return self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-get",
+                             group=group, apiVersion=version, plural=plural, name=name)["object"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:

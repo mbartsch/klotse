@@ -30,17 +30,17 @@ const (
 )
 
 type request struct {
-	Version                      int
-	ID                           int
-	Kubeconfig                   string
-	Context                      string
-	Namespace                    string
-	PageSize                     int64
-	ExecEnv                      map[string]string
-	Resource                     string
-	WarningsOnly                 bool
-	Group, APIVersion, Plural    string
-	LabelSelector, FieldSelector string
+	Version                         int
+	ID                              int
+	Kubeconfig                      string
+	Context                         string
+	Namespace                       string
+	PageSize                        int64
+	ExecEnv                         map[string]string
+	Resource                        string
+	WarningsOnly                    bool
+	Group, APIVersion, Plural, Name string
+	LabelSelector, FieldSelector    string
 }
 
 type summary struct {
@@ -61,6 +61,7 @@ type response struct {
 	Metrics    json.RawMessage    `json:"metrics,omitempty"`
 	Workloads  map[string]int     `json:"workloads,omitempty"`
 	Items      *[]json.RawMessage `json:"items,omitempty"`
+	Object     json.RawMessage    `json:"object,omitempty"`
 	Error      string             `json:"error,omitempty"`
 	Status     int32              `json:"status,omitempty"`
 }
@@ -250,7 +251,7 @@ func workloadCounts(ctx context.Context, client *coreclient.CoreV1Client, req re
 	return counts, nil
 }
 
-func listResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
+func resourcePath(req request) string {
 	path := "/api/" + req.APIVersion
 	if req.Group != "" {
 		path = "/apis/" + req.Group + "/" + req.APIVersion
@@ -258,7 +259,11 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 	if req.Namespace != "" {
 		path += "/namespaces/" + req.Namespace
 	}
-	path += "/" + req.Plural
+	return path + "/" + req.Plural
+}
+
+func listResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
+	path := resourcePath(req)
 	items := make([]json.RawMessage, 0)
 	size := 0
 	next := ""
@@ -306,11 +311,15 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
-	case "resource-list":
+	case "resource-list", "resource-get":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
 			(req.Group == "" && req.Plural == "secrets") {
 			out.Error = "Invalid resource for Go list"
+			return out
+		}
+		if req.Resource == "resource-get" && len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
+			out.Error = "Invalid resource name for Go read"
 			return out
 		}
 	default:
@@ -393,6 +402,10 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "resource-get" {
+		resource = "Resource"
+		out.Object, err = client.RESTClient().Get().AbsPath(resourcePath(req) + "/" + req.Name).
+			Timeout(15 * time.Second).DoRaw(ctx)
 	} else if req.Resource == "resource-list" {
 		resource = "Resources"
 		out.Items, err = listResources(ctx, client, req)
