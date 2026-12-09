@@ -33,6 +33,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
 
     class API(BaseHTTPRequestHandler):
         metrics_available = True
+        owner_children = False
         phase_counts = False
 
         def log_message(self, *_):
@@ -127,6 +128,15 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     })
                 payload = {"kind": "EventList", "apiVersion": "v1",
                            "metadata": {} if second else {"continue": "two"}, "items": items}
+            elif path.path == "/apis/apps/v1/namespaces/demo/replicasets" and self.owner_children:
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two"}, "items": [{
+                    "metadata": {"name": "new" if second else "old", "namespace": "demo", "ownerReferences": [{
+                        "apiVersion": "apps/v1", "kind": "Deployment", "name": "web",
+                        "uid": "replacement" if second else "original", "controller": True,
+                    }]},
+                    "spec": {"selector": {}, "replicas": 1}, "status": {"replicas": 1},
+                }]}
             elif path.path.startswith(("/apis/apps/v1/namespaces/demo/", "/apis/batch/v1/namespaces/demo/")):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"}, "items": [{}] if second else [{}, {}]}
@@ -282,6 +292,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 rows = service.list_custom_objects("example.test", "v1", "widgets", True, "demo",
                                                    label_selector="team=one", field_selector="metadata.namespace=demo")
                 assert [row.name for row in rows] == ["first", "second"]
+                from klotse.k8s.workload_navigation import Identity
+                patch.setitem(service._apis, "apps", service._apps)
+                patch.setattr(service._apps, "list_namespaced_replica_set", unexpected_custom_list)
+                API.owner_children = True
+                owner = Identity("Deployment", "demo", "web", "original")
+                assert [row.name for row in service.list_workload_children(owner)] == ["old"]
+                API.owner_children = False
                 patch.setattr(service._core, "list_namespaced_config_map", unexpected_custom_list)
                 patch.setattr(service._core, "list_namespaced_service", unexpected_custom_list)
                 assert service.list_service_names("demo") == ["web"]

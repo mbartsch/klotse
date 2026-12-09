@@ -1051,7 +1051,13 @@ class KubeService:
         kind = workload_navigation.CHILD_KIND[owner.kind]
         api, snake, _ = self._related_api(kind)
         mapper = {"Pod": map_pod, "ReplicaSet": map_replicaset, "Job": SPEC_BY_KIND["Job"].mapper}[kind]
-        items = self._iter_list(getattr(api, f"list_namespaced_{snake}"), owner.namespace)
+        if kind == "Pod":
+            items = self._pod_items(owner.namespace)
+        else:
+            group, plural = ("apps", "replicasets") if kind == "ReplicaSet" else ("batch", "jobs")
+            items = self._go_typed_list(group, "v1", plural, f"V1{kind}List", owner.namespace, {})
+            if items is None:
+                items = self._iter_list(getattr(api, f"list_namespaced_{snake}"), owner.namespace)
         return [mapper(obj) for obj in items
                 if workload_navigation.directly_owned(kind, {"metadata": _raw(obj.metadata)}, owner)]
 
