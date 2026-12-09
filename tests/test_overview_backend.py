@@ -154,7 +154,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {
                     "kind": "NamespaceList", "apiVersion": "v1", "metadata": {} if second else {"continue": "two"},
-                    "items": [{"metadata": {"name": "empty" if second else "demo"}}],
+                    "items": [{"metadata": {"name": "empty" if second else "demo"}, "status": {"phase": "Active"}}],
                 }
             else:
                 status, payload = 404, {}
@@ -293,6 +293,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_node", unexpected_python_list)
                 assert service._cluster_overview_nodes() == nodes
                 assert [node.name for node in nodes] == ["node-a", "node-b"]
+                assert [row.name for row in service.list_namespaces()] == ["demo", "empty"]
+                assert [row.name for row in service.list_nodes()] == ["node-a", "node-b"]
                 patch.setattr(service, "node_usage", unexpected_python_list)
                 assert service._cluster_overview_node_usage() == usage == {"node-a": (0.25, 0.5), "node-b": (0.1, 0.0)}
                 API.metrics_available = False

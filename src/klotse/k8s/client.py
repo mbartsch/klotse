@@ -1494,7 +1494,10 @@ class KubeService:
 
     def list_namespaces(self, label_selector=None, field_selector=None):
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
-        return [map_namespace(n) for n in self._iter_list(self._core.list_namespace, **options)]
+        items = self._go_typed_list("", "v1", "namespaces", "V1NamespaceList", None, options)
+        if items is None:
+            items = self._iter_list(self._core.list_namespace, **options)
+        return [map_namespace(n) for n in items]
 
     def _pod_page(self, namespace, limit, token, options):
         backend = self.overview_backend
@@ -1543,7 +1546,10 @@ class KubeService:
 
     def list_nodes(self, label_selector=None, field_selector=None):
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
-        rows = [map_node(n) for n in self._iter_list(self._core.list_node, **options)]
+        items = self._go_typed_list("", "v1", "nodes", "V1NodeList", None, options)
+        if items is None:
+            items = self._iter_list(self._core.list_node, **options)
+        rows = [map_node(n) for n in items]
         usage = self.node_usage(label_selector)
         for r in rows:
             if r.name in usage:
@@ -1904,25 +1910,27 @@ class KubeService:
             budgets = []
         return pods, budgets
 
-    def _list_apps(self, all_fn, ns_fn, mapper, namespace, label_selector=None, field_selector=None):
+    def _list_apps(self, all_fn, ns_fn, mapper, namespace, label_selector, field_selector, plural, model):
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
-        items = self._iter_list(ns_fn, namespace, **options) if namespace else self._iter_list(all_fn, **options)
+        items = self._go_typed_list("apps", "v1", plural, model, namespace, options)
+        if items is None:
+            items = self._iter_list(ns_fn, namespace, **options) if namespace else self._iter_list(all_fn, **options)
         return [mapper(i) for i in items]
 
     def list_replicasets(self, namespace=None, label_selector=None, field_selector=None):
         a = self._apps
         return self._list_apps(a.list_replica_set_for_all_namespaces, a.list_namespaced_replica_set, map_replicaset, namespace,
-                               label_selector, field_selector)
+                               label_selector, field_selector, "replicasets", "V1ReplicaSetList")
 
     def list_deployments(self, namespace=None, label_selector=None, field_selector=None):
         a = self._apps
         return self._list_apps(a.list_deployment_for_all_namespaces, a.list_namespaced_deployment, map_deployment, namespace,
-                               label_selector, field_selector)
+                               label_selector, field_selector, "deployments", "V1DeploymentList")
 
     def list_statefulsets(self, namespace=None, label_selector=None, field_selector=None):
         a = self._apps
         return self._list_apps(a.list_stateful_set_for_all_namespaces, a.list_namespaced_stateful_set, map_statefulset, namespace,
-                               label_selector, field_selector)
+                               label_selector, field_selector, "statefulsets", "V1StatefulSetList")
 
     SECRET_METADATA_ACCEPT = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 
@@ -1995,11 +2003,29 @@ class KubeService:
         `default`, so those are searched in every namespace)."""
         if not uid:
             raise ValueError("The object has no UID; refresh the list first.")
-        core = self._core
-        fn, args = ((core.list_namespaced_event, (namespace,)) if namespace else (core.list_event_for_all_namespaces, ()))
-        rows = [SPEC_BY_KEY["events"].mapper(e) for e in self._iter_list(fn, *args, field_selector=f"involvedObject.uid={uid}")]
+        options = {"field_selector": f"involvedObject.uid={uid}"}
+        model = "CoreV1EventList" if hasattr(client, "CoreV1EventList") else "V1EventList"
+        items = self._go_typed_list("", "v1", "events", model, namespace, options)
+        if items is None:
+            core = self._core
+            fn, args = ((core.list_namespaced_event, (namespace,)) if namespace else (core.list_event_for_all_namespaces, ()))
+            items = self._iter_list(fn, *args, **options)
+        rows = [SPEC_BY_KEY["events"].mapper(e) for e in items]
         rows.sort(key=lambda r: r.ts, reverse=True)
         return rows[:self.EVENTS_SHOWN]
+
+    def _go_typed_list(self, group, version, plural, model, namespace, options):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:list." + plural, cluster=self._overview_context):
+                    items = backend.resources(self.kubeconfig, self._overview_context, namespace, self.page_size,
+                                              self._overview_exec_env, group, version, plural,
+                                              options.get("label_selector"), options.get("field_selector"))
+                return self._deserialize_overview(items, model)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        return None
 
     def _resource_items(self, key, namespace=None, **options):
         spec = SPEC_BY_KEY[key]
@@ -2014,23 +2040,15 @@ class KubeService:
                 "autoscaling": "autoscaling", "admission": "admissionregistration.k8s.io",
             }.get(spec.api)
             if group is not None:
-                try:
-                    with backend.slots, timings.timed("api-list", "go:list." + key, cluster=self._overview_context):
-                        items = backend.resources(
-                            self.kubeconfig, self._overview_context, namespace if spec.namespaced else None,
-                            self.page_size, self._overview_exec_env, group,
-                            "v2" if spec.api == "autoscaling" else "v1",
-                            "customresourcedefinitions" if key == "crds" else key,
-                            options.get("label_selector"), options.get("field_selector"),
-                        )
-                    list_type = "V1" + spec.kind + "List"
-                    if spec.api == "autoscaling":
-                        list_type = "V2HorizontalPodAutoscalerList"
-                    if key == "events" and hasattr(client, "CoreV1EventList"):
-                        list_type = "CoreV1EventList"
-                    return iter(self._deserialize_overview(items, list_type))
-                except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
-                    pass
+                version = "v2" if spec.api == "autoscaling" else "v1"
+                list_type = version.upper() + spec.kind + "List"
+                if key == "events" and hasattr(client, "CoreV1EventList"):
+                    list_type = "CoreV1EventList"
+                plural = "customresourcedefinitions" if key == "crds" else key
+                items = self._go_typed_list(group, version, plural, list_type,
+                                            namespace if spec.namespaced else None, options)
+                if items is not None:
+                    return iter(items)
         api = self._apis[spec.api]
         if not spec.namespaced:
             return self._iter_list(getattr(api, f"list_{spec.snake}"), **options)
