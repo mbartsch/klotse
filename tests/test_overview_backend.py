@@ -71,6 +71,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two", "remainingItemCount": 1},
                            "items": [pod("wait" if second else "ok", "Running")]}
+            elif path.path == "/api/v1/pods" and options.get("fieldSelector") == [
+                "spec.nodeName=node-a,status.phase!=Succeeded,status.phase!=Failed",
+            ]:
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two"},
+                           "items": [pod("wait" if second else "ok", "Running")]}
             elif path.path in ("/api/v1/pods", "/api/v1/namespaces/demo/pods"):
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -191,6 +197,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert pager.total == 2 and not pager.done
                 assert [row.name for row in pager.next()] == ["wait"]
                 assert pager.done and pager.next() == []
+                patch.setattr(service._core, "list_pod_for_all_namespaces", unexpected_pod_page)
+                assert service.node_pod_counts(["node-a"]) == {"node-a": 2}
                 service.page_size = 1
                 assert [row.name for row in service.list_pods("demo", "app=test", "spec.nodeName=node-a")] == ["ok", "wait"]
             with monkeypatch.context() as patch:

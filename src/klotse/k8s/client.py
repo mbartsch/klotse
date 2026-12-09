@@ -1682,8 +1682,7 @@ class KubeService:
                 timings.record("fallback", "node pod counts: table failed", 0.0, error=type(error).__name__,
                                detail=(str(error).splitlines() or [""])[0][:160])
         counts = {}
-        for pod in self._iter_list(self._core.list_pod_for_all_namespaces,
-                                   field_selector="status.phase!=Succeeded,status.phase!=Failed"):
+        for pod in self._pod_items(field_selector="status.phase!=Succeeded,status.phase!=Failed"):
             node = pod.spec.node_name
             if node:
                 counts[node] = counts.get(node, 0) + 1
@@ -1698,8 +1697,7 @@ class KubeService:
         def count(name):
             selector = f"spec.nodeName={name},status.phase!=Succeeded,status.phase!=Failed"
             try:
-                return name, sum(1 for _ in self._iter_list(self._core.list_pod_for_all_namespaces,
-                                                            field_selector=selector))
+                return name, sum(1 for _ in self._pod_items(field_selector=selector))
             except Exception:
                 return name, None  # leave that node uncounted rather than failing the others
 
