@@ -300,6 +300,37 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):
+            path = urlsplit(self.path).path
+            request_body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if path == "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews":
+                assert request_body["kind"] == "SelfSubjectRulesReview"
+                assert request_body["spec"]["namespace"] == "demo"
+                payload = {"status": {
+                    "resourceRules": [{"verbs": ["get"], "apiGroups": [""], "resources": ["pods"], "resourceNames": []}],
+                    "nonResourceRules": [{"verbs": ["get"], "nonResourceURLs": ["/healthz"]}],
+                    "incomplete": True, "evaluationError": "partial",
+                }}
+            elif path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+                assert request_body["kind"] == "SelfSubjectAccessReview"
+                assert request_body["spec"]["resourceAttributes"] == {
+                    "namespace": "demo", "verb": "get", "group": "apps", "resource": "deployments", "name": "web",
+                }
+                payload = {"status": {"allowed": True, "reason": "granted", "evaluationError": ""}}
+            else:
+                status, payload = 404, {}
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = json.dumps(payload).encode()
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
     with ThreadingHTTPServer(("127.0.0.1", 0), API) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
@@ -547,6 +578,16 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                                "list_namespaced_custom_object"):
                     patch.setattr(service._custom, method, unexpected_python_list)
                 assert service.metrics_available()
+                patch.setattr(client.AuthorizationV1Api, "create_self_subject_rules_review", unexpected_python_list)
+                patch.setattr(client.AuthorizationV1Api, "create_self_subject_access_review", unexpected_python_list)
+                assert service.my_permissions("demo") == {
+                    "resources": [{"verbs": ["get"], "groups": [""], "resources": ["pods"], "names": []}],
+                    "urls": [{"verbs": ["get"], "urls": ["/healthz"]}], "incomplete": True, "error": "partial",
+                }
+                assert service.can_i("get", "apps", "deployments", "demo", "web") == (True, "granted")
+                with pytest.raises(RuntimeError, match="Invalid authorization review attributes"):
+                    backend.authorization_review(str(kubeconfig), "fake", "demo", {}, "check",
+                                                 authorizationVerb="get\r\n", authorizationResource="pods")
                 patch.setattr(service._api_client.rest_client, "request", unexpected_python_list)
                 reports = service.trivy_reports("vulnerabilities")
                 assert [(row["report"], row["critical"], row["high"], row["workload"]) for row in reports] == [

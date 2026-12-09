@@ -67,6 +67,12 @@ type request struct {
 	PageSize                        int64
 	ExecEnv                         map[string]string
 	Resource                        string
+	AuthorizationMode               string
+	AuthorizationVerb               string
+	AuthorizationGroup              string
+	AuthorizationResource           string
+	AuthorizationSubresource        string
+	AuthorizationName               string
 	WarningsOnly                    bool
 	Group, APIVersion, Plural, Name string
 	LabelSelector, FieldSelector    string
@@ -517,6 +523,45 @@ func readPrometheus(ctx context.Context, kube *coreclient.CoreV1Client, req requ
 	return string(data), nil
 }
 
+func validReviewValue(value string, max int, required bool) bool {
+	return len(value) <= max && (!required || value != "") && !strings.ContainsAny(value, "\x00\r\n")
+}
+
+func readAuthorizationReview(ctx context.Context, kube *coreclient.CoreV1Client, req request, timeout time.Duration) (json.RawMessage, error) {
+	path := "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews"
+	kind := "SelfSubjectRulesReview"
+	spec := map[string]any{"namespace": req.Namespace}
+	if req.AuthorizationMode == "check" {
+		path = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+		kind = "SelfSubjectAccessReview"
+		attributes := map[string]string{
+			"verb": req.AuthorizationVerb, "resource": req.AuthorizationResource,
+		}
+		for key, value := range map[string]string{
+			"namespace": req.Namespace, "group": req.AuthorizationGroup,
+			"subresource": req.AuthorizationSubresource, "name": req.AuthorizationName,
+		} {
+			if value != "" {
+				attributes[key] = value
+			}
+		}
+		spec = map[string]any{"resourceAttributes": attributes}
+	}
+	body, err := json.Marshal(map[string]any{
+		"apiVersion": "authorization.k8s.io/v1", "kind": kind, "spec": spec,
+	})
+	if err != nil {
+		return nil, err
+	}
+	data, err := kube.RESTClient().Post().AbsPath(path).
+		SetHeader("Accept", "application/json").SetHeader("Content-Type", "application/json").
+		Timeout(timeout).Body(body).DoRaw(ctx)
+	if err == nil && !json.Valid(data) {
+		return nil, errors.New("invalid authorization review JSON")
+	}
+	return data, err
+}
+
 const maxPodLogBytes = 8 << 20
 
 func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]byte, error) {
@@ -675,6 +720,26 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid API group or version"
 			return out
 		}
+	case "authorization-review":
+		if req.TimeoutSeconds < 1 || req.TimeoutSeconds > 60 {
+			out.Error = "Invalid authorization review timeout"
+			return out
+		}
+		switch req.AuthorizationMode {
+		case "rules":
+		case "check":
+			if !validReviewValue(req.AuthorizationVerb, 64, true) ||
+				!validReviewValue(req.AuthorizationGroup, 253, false) ||
+				!validReviewValue(req.AuthorizationResource, 253, true) ||
+				!validReviewValue(req.AuthorizationSubresource, 253, false) ||
+				!validReviewValue(req.AuthorizationName, 253, false) {
+				out.Error = "Invalid authorization review attributes"
+				return out
+			}
+		default:
+			out.Error = "Invalid authorization review mode"
+			return out
+		}
 	case "resource-table":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 {
@@ -751,6 +816,13 @@ func handle(ctx context.Context, req request) response {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	if req.Resource == "authorization-review" {
+		out.Object, err = readAuthorizationReview(ctx, client, req, clientTimeout)
+		if err != nil {
+			setAPIError(&out, err, "Go authorization review failed")
+		}
+		return out
+	}
 	if req.Resource == "resource-watch" {
 		watchResource(ctx, client, req, &out)
 		return out

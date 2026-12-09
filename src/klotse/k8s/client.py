@@ -697,27 +697,65 @@ class KubeService:
     def my_permissions(self, namespace):
         """What the signed-in user may do in `namespace` (SelfSubjectRulesReview). The answer can be incomplete: some
         authorizers cannot list their rules, so `incomplete` is passed on and the "Can I?" check is the definite one."""
-        api = client.AuthorizationV1Api(self._api_client)
-        review = client.V1SelfSubjectRulesReview(spec=client.V1SelfSubjectRulesReviewSpec(namespace=namespace))
-        status = api.create_self_subject_rules_review(review, _request_timeout=30).status
+        backend = self.overview_backend
+        result = None
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-read", "go:permissions.rules", cluster=self._overview_context, wait=wait):
+                    result = backend.authorization_review(self.kubeconfig, self._overview_context, namespace,
+                                                          self._overview_exec_env, "rules")
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        if result is None:
+            api = client.AuthorizationV1Api(self._api_client)
+            review = client.V1SelfSubjectRulesReview(spec=client.V1SelfSubjectRulesReviewSpec(namespace=namespace))
+            status = api.create_self_subject_rules_review(review, _request_timeout=30).status
+            resource_rules = [{"verbs": r.verbs or [], "groups": r.api_groups or [], "resources": r.resources or [],
+                               "names": r.resource_names or []} for r in status.resource_rules or []]
+            non_resource_rules = [{"verbs": r.verbs or [],
+                                   "urls": getattr(r, "non_resource_urls", None) or getattr(r, "non_resource_ur_ls", None) or []}
+                                  for r in status.non_resource_rules or []]
+            incomplete, error = bool(status.incomplete), status.evaluation_error or ""
+        else:
+            status = result.get("status") or {}
+            resource_rules = [{"verbs": r.get("verbs") or [], "groups": r.get("apiGroups") or [],
+                               "resources": r.get("resources") or [], "names": r.get("resourceNames") or []}
+                              for r in status.get("resourceRules") or []]
+            non_resource_rules = [{"verbs": r.get("verbs") or [], "urls": r.get("nonResourceURLs") or []}
+                                  for r in status.get("nonResourceRules") or []]
+            incomplete, error = bool(status.get("incomplete")), status.get("evaluationError") or ""
         return {
-            "resources": [{"verbs": r.verbs or [], "groups": r.api_groups or [], "resources": r.resources or [],
-                           "names": r.resource_names or []} for r in status.resource_rules or []],
-            # the client renamed non_resource_ur_ls to non_resource_urls (v30-ish): accept both spellings
-            "urls": [{"verbs": r.verbs or [],
-                      "urls": getattr(r, "non_resource_urls", None) or getattr(r, "non_resource_ur_ls", None) or []}
-                     for r in status.non_resource_rules or []],
-            "incomplete": bool(status.incomplete), "error": status.evaluation_error or ""}
+            "resources": resource_rules, "urls": non_resource_rules, "incomplete": incomplete, "error": error}
 
     def can_i(self, verb, group, resource, namespace, name=""):
         """(allowed, reason) for one verb on one resource (`pods`, or `pods/log` for a subresource) in `namespace`
         (SelfSubjectAccessReview)."""
         resource, _, subresource = resource.partition("/")
-        attributes = client.V1ResourceAttributes(namespace=namespace or None, verb=verb, group=group, resource=resource,
-                                                 subresource=subresource or None, name=name or None)
-        review = client.V1SelfSubjectAccessReview(spec=client.V1SelfSubjectAccessReviewSpec(resource_attributes=attributes))
-        status = client.AuthorizationV1Api(self._api_client).create_self_subject_access_review(review, _request_timeout=30).status
-        return bool(status.allowed), status.reason or status.evaluation_error or ""
+        backend = self.overview_backend
+        result = None
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-read", "go:permissions.check", cluster=self._overview_context, wait=wait):
+                    result = backend.authorization_review(self.kubeconfig, self._overview_context, namespace,
+                                                          self._overview_exec_env, "check", authorizationVerb=verb,
+                                                          authorizationGroup=group, authorizationResource=resource,
+                                                          authorizationSubresource=subresource, authorizationName=name)
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        if result is None:
+            attributes = client.V1ResourceAttributes(namespace=namespace or None, verb=verb, group=group, resource=resource,
+                                                     subresource=subresource or None, name=name or None)
+            review = client.V1SelfSubjectAccessReview(spec=client.V1SelfSubjectAccessReviewSpec(resource_attributes=attributes))
+            status = client.AuthorizationV1Api(self._api_client).create_self_subject_access_review(review, _request_timeout=30).status
+            return bool(status.allowed), status.reason or status.evaluation_error or ""
+        status = result.get("status") or {}
+        return bool(status.get("allowed")), status.get("reason") or status.get("evaluationError") or ""
 
     RESTART_ANNOTATION = "kubectl.kubernetes.io/restartedAt"
 
