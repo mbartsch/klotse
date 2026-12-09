@@ -414,7 +414,7 @@ func handle(ctx context.Context, req request) response {
 	case "resource-list", "resource-get":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
-			(req.Group == "" && req.Plural == "secrets" && !(req.Resource == "resource-list" && req.MetadataOnly)) {
+			(req.Resource == "resource-list" && req.Group == "" && req.Plural == "secrets" && !req.MetadataOnly) {
 			out.Error = "Invalid resource for Go list"
 			return out
 		}

@@ -177,6 +177,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "web", "namespace": "demo"}}]}
             elif path.path == "/api/v1/namespaces/demo/configmaps/first":
                 payload = {"metadata": {"name": "first", "namespace": "demo"}, "data": {"key": "value"}}
+            elif path.path == "/api/v1/namespaces/demo/secrets/sample":
+                payload = {"metadata": {"name": "sample", "namespace": "demo"},
+                           "type": "Opaque", "data": {"example": "c3ludGhldGlj"}}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
                 metadata_only = "PartialObjectMetadataList" in self.headers["Accept"]
                 if not metadata_only:
@@ -312,6 +315,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.read_pod_log("demo", "wait", "app", 2, True, limit_bytes=4) == (
                     "abc\ufffd\n[later bytes cut: the server exceeded the log limit]\n"
                 )
+                patch.setattr(service._core, "read_namespaced_secret", unexpected_pod_read)
+                secret = service.read_secret("demo", "sample")
+                assert secret.secret_data == {"example": "c3ludGhldGlj"}
+                assert secret.raw["data"] == {"example": "<hidden>"}
                 patch.setattr(service._core, "read_node", unexpected_pod_read)
                 node = service._read_typed_object("", "nodes", "Node", "node-a", None, service._core.read_node)
                 assert node.status.addresses[0].address == "192.0.2.1"

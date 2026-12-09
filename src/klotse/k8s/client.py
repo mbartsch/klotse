@@ -2118,7 +2118,9 @@ class KubeService:
 
     def read_secret(self, namespace, name):
         """One Secret in full (data and type), for Details, decode and edit. The list only has the metadata."""
-        return map_secret(self._core.read_namespaced_secret(name, namespace, _request_timeout=30))
+        secret = self._read_typed_object("", "secrets", "Secret", name, namespace,
+                                         self._core.read_namespaced_secret, timeout=30)
+        return map_secret(secret)
 
     def list_resource(self, key, namespace=None, label_selector=None, field_selector=None):
         """Generic list for the specs in resources.py; events come back newest first."""
