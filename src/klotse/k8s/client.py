@@ -612,6 +612,36 @@ class KubeService:
     def replace(self, kind, body):
         """Replace a resource with an edited manifest (like `kubectl replace`); returns the stored row."""
         meta, api = body["metadata"], self._core
+        spec = SPEC_BY_KIND.get(kind)
+        can_replace = kind in {"Namespace", "Pod", "Node", "ReplicaSet", "Deployment", "StatefulSet"} or (
+            spec is not None and spec.editable)
+        backend = getattr(self, "overview_backend", None)
+        if can_replace and backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:resource.replace", cluster=self._overview_context, wait=wait):
+                    result = backend.replace_resource(self.kubeconfig, self._overview_context,
+                                                      self._overview_exec_env, kind, meta["name"],
+                                                      meta.get("namespace") or None, body)
+                if result is not None:
+                    obj = getattr(client, f"V1{kind}").from_dict(result)
+                    if kind == "Namespace":
+                        return map_namespace(obj)
+                    if kind == "Pod":
+                        return map_pod(obj)
+                    if kind == "Node":
+                        return map_node(obj)
+                    if kind == "Deployment":
+                        return map_deployment(obj)
+                    if kind == "StatefulSet":
+                        return map_statefulset(obj)
+                    if kind == "ReplicaSet":
+                        return map_replicaset(obj)
+                    return spec.mapper(obj)
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         if kind == "Namespace":
             return map_namespace(api.replace_namespace(meta["name"], body))
         if kind == "Pod":

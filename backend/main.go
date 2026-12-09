@@ -148,6 +148,26 @@ var deletableResources = map[string]deleteRoute{
 	"Lease": {"coordination.k8s.io", "v1", "leases", true},
 }
 
+var nonEditableResources = map[string]struct{}{
+	"Event": {}, "Endpoints": {}, "EndpointSlice": {}, "Lease": {},
+}
+
+func replacementRoute(kind string) (deleteRoute, bool) {
+	switch kind {
+	case "Namespace":
+		return deleteRoute{"", "v1", "namespaces", false}, true
+	case "Node":
+		return deleteRoute{"", "v1", "nodes", false}, true
+	case "Pod":
+		return deleteRoute{"", "v1", "pods", true}, true
+	}
+	route, ok := deletableResources[kind]
+	if _, excluded := nonEditableResources[kind]; excluded {
+		return deleteRoute{}, false
+	}
+	return route, ok
+}
+
 func podBucket(pod *core.Pod) string {
 	status := string(pod.Status.Phase)
 	for _, container := range pod.Status.ContainerStatuses {
@@ -822,6 +842,23 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid resource delete request"
 			return out
 		}
+	case "resource-replace":
+		route, ok := replacementRoute(req.Kind)
+		var manifest struct {
+			Metadata struct {
+				Name            string `json:"name"`
+				Namespace       string `json:"namespace"`
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		}
+		if !ok || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+			(route.namespaced && len(validation.IsDNS1123Label(req.Namespace)) != 0) ||
+			(!route.namespaced && req.Namespace != "") || len(req.Manifest) == 0 ||
+			json.Unmarshal(req.Manifest, &manifest) != nil || manifest.Metadata.Name != req.Name ||
+			manifest.Metadata.Namespace != req.Namespace || manifest.Metadata.ResourceVersion == "" {
+			out.Error = "Invalid resource replace request"
+			return out
+		}
 	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -1063,6 +1100,44 @@ func handle(ctx context.Context, req request) response {
 		}
 		if err = client.RESTClient().Delete().AbsPath(path).Body(options).Timeout(15 * time.Second).Do(ctx).Error(); err != nil {
 			setAPIError(&out, err, "Go could not delete the resource")
+		}
+		return out
+	}
+	if req.Resource == "resource-replace" {
+		route, _ := replacementRoute(req.Kind)
+		path := "/apis/" + route.group + "/" + route.version
+		if route.group == "" {
+			path = "/api/" + route.version
+		}
+		if route.namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + route.plural + "/" + req.Name
+		result, replaceErr := client.RESTClient().Put().AbsPath(path).Body(req.Manifest).
+			Timeout(30 * time.Second).Do(ctx).Raw()
+		if replaceErr != nil {
+			setAPIError(&out, replaceErr, "Go could not replace the resource")
+		} else {
+			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "resource-replace" {
+		route, _ := replacementRoute(req.Kind)
+		path := "/apis/" + route.group + "/" + route.version
+		if route.group == "" {
+			path = "/api/" + route.version
+		}
+		if route.namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + route.plural + "/" + req.Name
+		result, replaceErr := client.RESTClient().Put().AbsPath(path).Body(req.Manifest).
+			Timeout(30 * time.Second).Do(ctx).Raw()
+		if replaceErr != nil {
+			setAPIError(&out, replaceErr, "Go could not replace the resource")
+		} else {
+			out.Object = result
 		}
 		return out
 	}
