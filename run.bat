@@ -48,6 +48,7 @@ if errorlevel 1 (
   exit /b 1
 )
 set "KLOTSE_OVERVIEW_BACKEND=%~dp0%VENV%\klotse-overview-backend.exe"
+echo Building the Go Overview helper (slow only when its sources changed) ...
 pushd backend
 go build -o "%KLOTSE_OVERVIEW_BACKEND%" .
 if errorlevel 1 (

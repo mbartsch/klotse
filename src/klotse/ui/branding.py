@@ -5,6 +5,8 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QSplashScreen
 
+from .. import __display_version__
+
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 # First one found is used. A PNG is preferred because it can carry transparency.
 LOGO_NAMES = ("klotse_logo.png", "logo.png", "klotse_logo.jpg", "klotse_logo.jpeg", "logo.jpg", "logo.jpeg")
@@ -39,12 +41,18 @@ def make_splash():
     """Show the startup splash: the GUI thread is busy until the remembered clusters are reopened, so this
     tells the user Klotse is starting instead of leaving them clicking at nothing. Close it with finish(window)."""
     palette = QApplication.palette()
-    canvas = QPixmap(320, 300)
+    canvas = QPixmap(440, 400)
     canvas.fill(palette.window().color())
     painter = QPainter(canvas)
-    logo = square_logo(200)
+    logo = square_logo(260)
     if not logo.isNull():
         painter.drawPixmap((canvas.width() - logo.width()) // 2, 30, logo)
+    font = painter.font()
+    font.setPointSizeF(font.pointSizeF() * 1.6)
+    font.setBold(True)
+    painter.setFont(font)
+    painter.setPen(palette.windowText().color())
+    painter.drawText(QRect(0, 300, canvas.width(), 50), Qt.AlignCenter, f"Klotse {__display_version__}")
     painter.end()
     splash = QSplashScreen(canvas)
     splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())

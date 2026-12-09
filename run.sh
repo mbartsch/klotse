@@ -63,6 +63,7 @@ if [ -z "${KLOTSE_OVERVIEW_BACKEND:-}" ]; then
     exit 1
   fi
   backend="$PWD/$VENV/klotse-overview-backend$backend_extension"
+  echo "Building the Go Overview helper (slow only when its sources changed) ..."
   (cd backend && go build -o "$backend" .)
   export KLOTSE_OVERVIEW_BACKEND="$backend"
   if [ "$backend_extension" = .exe ]; then

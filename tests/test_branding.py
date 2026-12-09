@@ -145,7 +145,7 @@ def test_startup_shows_a_splash_until_the_window_is_up(qtbot, monkeypatch, tmp_p
 def test_splash_shows_the_logo_and_the_latest_message(qtbot):
     splash = branding.make_splash()
     qtbot.addWidget(splash)
-    assert not splash.pixmap().isNull() and splash.message() == "Starting Klotse…"
+    assert splash.pixmap().size().toTuple() == (440, 400) and splash.message() == "Starting Klotse…"
     branding.splash_message(splash, "Reconnecting a (1/2)…")
     assert splash.message() == "Reconnecting a (1/2)…"
 
