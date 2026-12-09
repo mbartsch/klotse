@@ -906,8 +906,8 @@ class KubeService:
         """Names of the config maps in a namespace (metadata only, like the secret names)."""
         return self._metadata_names("configmaps", self._core.list_namespaced_config_map, namespace)
 
-    def _metadata_names(self, plural, list_fn, namespace):
-        items = self._go_metadata_list(plural, namespace, None, None) if plural else None
+    def _metadata_names(self, plural, list_fn, namespace, *, group=""):
+        items = self._go_metadata_list(plural, namespace, None, None, group=group)
         if items is not None:
             return [item["metadata"]["name"] for item in items]
         accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
@@ -926,7 +926,9 @@ class KubeService:
         (PartialObjectMetadataList): a CRD object carries its whole OpenAPI schema and can be very large, but its name is
         `<plural>.<group>`, which is all this needs."""
         api = self._apis["ext"]
-        names = self._metadata_names(None, lambda _ns, **kw: api.list_custom_resource_definition(**kw), None)
+        names = self._metadata_names("customresourcedefinitions",
+                                     lambda _ns, **kw: api.list_custom_resource_definition(**kw), None,
+                                     group="apiextensions.k8s.io")
         groups = {}
         for name in names:
             group = name.partition(".")[2]
@@ -2038,13 +2040,13 @@ class KubeService:
 
     SECRET_METADATA_ACCEPT = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 
-    def _go_metadata_list(self, plural, namespace, label_selector, field_selector):
+    def _go_metadata_list(self, plural, namespace, label_selector, field_selector, *, group=""):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-list", "go:metadata." + plural, cluster=self._overview_context):
                     return backend.resources(self.kubeconfig, self._overview_context, namespace, 500,
-                                             self._overview_exec_env, "", "v1", plural, label_selector, field_selector,
+                                             self._overview_exec_env, group, "v1", plural, label_selector, field_selector,
                                              metadata_only=True)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):
                 pass

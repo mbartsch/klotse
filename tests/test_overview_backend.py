@@ -145,6 +145,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path.startswith(("/apis/apps/v1/namespaces/demo/", "/apis/batch/v1/namespaces/demo/")):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"}, "items": [{}] if second else [{}, {}]}
+            elif path.path == "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
+                assert "PartialObjectMetadataList" in self.headers["Accept"]
+                second = options.get("continue") == ["two"]
+                name = "gadgets.example.test" if second else "widgets.example.test"
+                payload = {"metadata": {} if second else {"continue": "two"},
+                           "items": [{"metadata": {"name": name}}]}
             elif path.path == "/apis/cert-manager.io/v1/certificates":
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
@@ -336,6 +342,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
                 assert service.list_secret_names("demo") == ["sample"]
                 assert service.list_configmap_names("demo") == ["first", "second"]
+                patch.setitem(service._apis, "ext", Mock(list_custom_resource_definition=unexpected_custom_list))
+                assert service.crd_group_names() == {"example.test": 2}
                 with monkeypatch.context() as audit:
                     for method in ("list_pods_for_analysis", "list_deployments", "list_statefulsets", "list_resource"):
                         audit.setattr(service, method, lambda *_args, **_kwargs: [])
