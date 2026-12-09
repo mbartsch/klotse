@@ -439,3 +439,23 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             backend.close()
             server.shutdown()
             thread.join()
+
+
+def test_slot_limits_each_cluster_and_reports_the_wait():
+    backend = OverviewBackend()
+    waits = []
+
+    def wait_for_slot(context):
+        with backend.slot(context) as waited:
+            waits.append((context, waited))
+
+    with backend.slot("a") as first, backend.slot("a"):
+        assert first < 0.1
+        with backend.slot("b") as other:  # another cluster is not held up by a's two requests
+            assert other < 0.1
+        waiter = Thread(target=wait_for_slot, args=("a",))
+        waiter.start()
+        waiter.join(0.2)  # a's two slots are held, so it is still waiting
+        assert waits == []
+    waiter.join(5)
+    assert waits and waits[0][0] == "a" and waits[0][1] >= 0.2

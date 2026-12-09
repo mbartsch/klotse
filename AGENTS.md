@@ -102,6 +102,8 @@ git diff --check
 
 - #815: Remove from Klotse… in the cluster menu forgets disconnected clusters read from `klotse-cloud.klotse` only (`MainWindow.is_removable_cloud_cluster`, `cloud_clusters.remove_contexts`: shared cluster/user entries stay, `.bak` kept); it never edits the main kubeconfig or touches the cloud.
 
+- Startup splash: `__main__.main` shows `branding.make_splash()` before building `MainWindow` and closes it with `finish(win)`; `restore_clusters(progress=)` names each cluster as it reopens (Qt's `showMessage` processes pending events, so worker answers run between clusters, never inside one cluster's setup; this also keeps the GUI responsive, under 1 s lag instead of one 9 s freeze). It replaces the earlier no-splash rule because restoring 14 clusters blocks the GUI thread about 9 s.
+
 - #777: keep the optional All clusters page hidden until added to its workspace tab; an unmanaged visible child intercepts menu-bar mouse input.
 
 - #379: the metrics source Add/Edit dialog offers Test, metrics-server only and Use the global default. Test uses unsaved values, requires HTTP-auth acknowledgement, discards stale replies and never saves settings.

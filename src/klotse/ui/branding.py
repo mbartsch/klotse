@@ -1,8 +1,12 @@
 import sys
+from time import monotonic
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QEventLoop, QRect, Qt
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QSplashScreen
+
+from .. import __display_version__
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 # First one found is used. A PNG is preferred because it can carry transparency.
@@ -32,6 +36,47 @@ def app_icon():
     """The application / window icon (an empty icon when there is no logo)."""
     pixmap = square_logo(256)
     return QIcon(pixmap) if not pixmap.isNull() else QIcon()
+
+
+def make_splash():
+    """Show the startup splash: the GUI thread is busy until the remembered clusters are reopened, so this
+    tells the user Klotse is starting instead of leaving them clicking at nothing. Close it with finish(window)."""
+    palette = QApplication.palette()
+    canvas = QPixmap(440, 400)
+    canvas.fill(palette.window().color())
+    painter = QPainter(canvas)
+    logo = square_logo(260)
+    if not logo.isNull():
+        painter.drawPixmap((canvas.width() - logo.width()) // 2, 30, logo)
+    font = painter.font()
+    font.setPointSizeF(font.pointSizeF() * 1.6)
+    font.setBold(True)
+    painter.setFont(font)
+    painter.setPen(palette.windowText().color())
+    painter.drawText(QRect(0, 300, canvas.width(), 50), Qt.AlignCenter, f"Klotse {__display_version__}")
+    painter.end()
+    splash = QSplashScreen(canvas)
+    splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())
+    started = monotonic()
+    splash.show()
+    # The restore that follows blocks the GUI thread, so the splash must be on screen first: the window manager maps
+    # it asynchronously, and a single processEvents() returned before that. Nothing else exists yet that could react.
+    deadline = monotonic() + 1.0
+    while not (splash.windowHandle() and splash.windowHandle().isExposed()) and monotonic() < deadline:
+        QApplication.processEvents(QEventLoop.AllEvents, 50)
+    splash.repaint()
+    QApplication.processEvents()
+    handle = splash.windowHandle()
+    # for the timing log, which only starts with the main window: when the splash reached the screen, and on what
+    splash.startup_info = {"platform": QApplication.platformName(), "exposed": bool(handle and handle.isExposed()),
+                           "wait": round(monotonic() - started, 3)}
+    return splash
+
+
+def splash_message(splash, text):
+    """Show `text` on the splash. Qt's showMessage also processes pending events, so queued worker answers run
+    here, between clusters (restore_clusters calls this before opening the next one, never mid-way)."""
+    splash.showMessage(text, Qt.AlignBottom | Qt.AlignHCenter, QApplication.palette().windowText().color())
 
 
 def set_macos_app_name(name="Klotse"):

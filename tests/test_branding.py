@@ -59,7 +59,7 @@ def test_png_is_preferred_and_a_corrupt_file_is_ignored(qtbot, assets):
     ("python", "Overview reads use Python."),
     ("go-helper", "Go Overview reads enabled: Pods, events, namespaces, nodes, node metrics, workload counts."),
 ])
-def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path, capsys, backend, message):
+def test_startup_shows_a_splash_until_the_window_is_up(qtbot, monkeypatch, tmp_path, capsys, backend, message):
     import klotse.__main__ as entry
 
     events = []
@@ -98,8 +98,9 @@ def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path,
         def __init__(self, factory):
             events.append("window.init")
 
-        def restore_clusters(self):
+        def restore_clusters(self, progress=None):
             events.append("window.restore")
+            progress("Reconnecting a (1/1)…")
 
         def show(self):
             events.append("window.show")
@@ -121,14 +122,32 @@ def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path,
     monkeypatch.setattr(entry, "MainWindow", FakeWindow)
     monkeypatch.setattr(entry.theme, "apply", lambda app, chosen=None: None)
     monkeypatch.setattr(entry, "default_store", lambda: QSettings(str(tmp_path / "Klotse.ini"), QSettings.IniFormat))
-    assert not hasattr(entry.branding, "make_splash")
+    class FakeSplash:
+        def finish(self, window):
+            events.append("splash.finish")
+
+    def make_splash():
+        events.append("splash.show")
+        return FakeSplash()
+
+    monkeypatch.setattr(entry.branding, "make_splash", make_splash)
+    monkeypatch.setattr(entry.branding, "splash_message", lambda splash, text: events.append(("splash", text)))
     with pytest.raises(SystemExit):
         entry.main([])  # no command-line arguments, whatever pytest was started with
-    expected = ["font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "window.init", "window.restore", "window.show"]
+    expected = ["font", ("name", "Klotse"), ("desktop file", "klotse"), "icon", "splash.show", "window.init", "window.restore",
+                ("splash", "Reconnecting a (1/1)…"), "window.show", "splash.finish"]
     if message:
         expected.append(message)
         assert message in capsys.readouterr().err
     assert events == expected
+
+
+def test_splash_shows_the_logo_and_the_latest_message(qtbot):
+    splash = branding.make_splash()
+    qtbot.addWidget(splash)
+    assert splash.pixmap().size().toTuple() == (440, 400) and splash.message() == "Starting Klotse…"
+    branding.splash_message(splash, "Reconnecting a (1/2)…")
+    assert splash.message() == "Reconnecting a (1/2)…"
 
 
 def test_macos_app_name_is_only_attempted_for_a_source_run_on_a_mac(monkeypatch):
