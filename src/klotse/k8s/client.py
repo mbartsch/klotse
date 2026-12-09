@@ -1704,7 +1704,7 @@ class KubeService:
 
         def certificates():
             try:
-                return list(self._iter_dicts(self._custom.list_cluster_custom_object, "cert-manager.io", "v1", "certificates"))
+                return list(self._custom_items("cert-manager.io", "v1", "certificates", None))
             except ApiException as error:
                 if error.status == 404:  # cert-manager is not installed: nothing to check
                     return []
@@ -2167,24 +2167,31 @@ class KubeService:
                             label_selector=None, field_selector=None):
         """Instances of a custom resource: one namespace, or every namespace for a namespaced kind. `kind` lets a
         well-known resource (Karpenter's NodePool, NodeClaim) fill the extra columns it has."""
+        items = self._custom_items(group, version, plural, namespace if namespaced else None,
+                                   label_selector, field_selector)
+        return [map_custom_object(i, group=group, kind=kind) for i in items]
+
+    def _custom_items(self, group, version, plural, namespace, label_selector=None, field_selector=None):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-list", "go:custom-resources", cluster=self._overview_context):
-                    items = backend.resources(
-                        self.kubeconfig, self._overview_context, namespace if namespaced else None, 500,
+                    return backend.resources(
+                        self.kubeconfig, self._overview_context, namespace, 500,
                         self._overview_exec_env, group, version, plural, label_selector, field_selector,
                     )
-                return [map_custom_object(i, group=group, kind=kind) for i in items]
-            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+            except ApiException as error:
+                if error.status in (403, 404):
+                    raise
+            except (OSError, RuntimeError, ValueError, KeyError):
                 pass
         api = self._custom
-        if namespaced and namespace:
+        if namespace:
             fn, args = api.list_namespaced_custom_object, (group, version, namespace, plural)
         else:  # cluster-scoped kinds, or a namespaced kind across all namespaces
             fn, args = api.list_cluster_custom_object, (group, version, plural)
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
-        return [map_custom_object(i, group=group, kind=kind) for i in self._iter_dicts(fn, *args, **options)]
+        return self._iter_dicts(fn, *args, **options)
 
     @staticmethod
     def _iter_dicts(fn, *args, **kwargs):
