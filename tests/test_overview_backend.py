@@ -56,6 +56,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path in ("/openapi/v3/api/v1", "/openapi/v3/apis/apps/v1"):
                 assert self.headers["Accept"] == "application/json"
                 payload = {"openapi": "3.0.0", "components": {"schemas": {}}}
+            elif path.path == "/version":
+                payload = {"gitVersion": "v1.35.0"}
             elif path.path == "/apis":
                 payload = {"groups": [{
                     "name": "example.test", "versions": [{"groupVersion": "example.test/v1", "version": "v1"}],
@@ -232,6 +234,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     pytest.fail("The Go helper should serve API discovery")
 
                 patch.setattr(client.ApisApi, "get_api_versions", unexpected_discovery)
+                patch.setattr(client.VersionApi, "get_code", unexpected_discovery)
+                assert service._server_version() == "v1.35.0"
                 patch.setattr(service._custom, "get_api_resources", unexpected_discovery)
                 patch.setattr(service._core, "get_api_resources", unexpected_discovery)
                 assert service.discovery_groups() == [("", "v1"), ("example.test", "v1")]

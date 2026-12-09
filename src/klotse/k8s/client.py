@@ -1610,6 +1610,16 @@ class KubeService:
         data = response.data if getattr(response, "data", None) is not None else response.read()
         return data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
 
+    def _server_version(self):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-read", "go:server-version", cluster=self._overview_context):
+                    return backend.server_version(self.kubeconfig, self._overview_context, self._overview_exec_env)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, TypeError):
+                pass
+        return client.VersionApi(self._api_client).get_code(_request_timeout=15).git_version
+
     def served_api_versions(self):
         """Every (group, version) the cluster serves, not only the preferred versions (the core group is ("", "v1"))."""
         found = self._go_discovery()
@@ -1652,7 +1662,7 @@ class KubeService:
                 problems.append(f"{label} ({type(error).__name__})")
                 return None
 
-        data["server_version"] = attempt("server version", lambda: client.VersionApi(self._api_client).get_code(_request_timeout=15).git_version)
+        data["server_version"] = attempt("server version", self._server_version)
         data["served"] = attempt("API versions", self.served_api_versions) or []
         text = attempt("deprecated API requests (/metrics)", lambda: self._get_text("/metrics", timeout=60))
         data["deprecated"] = preflight.parse_deprecated_metrics(text) if text is not None else None

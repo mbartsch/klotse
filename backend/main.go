@@ -359,7 +359,7 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
-	case "api-groups":
+	case "api-groups", "server-version":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
 			req.TailLines < 0 || req.LimitBytes < 0 || req.LimitBytes > maxPodLogBytes {
@@ -464,6 +464,14 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "server-version" {
+		resource = "Server version"
+		out.Object, err = client.RESTClient().Get().AbsPath("/version").
+			SetHeader("Accept", "application/json").Timeout(15 * time.Second).DoRaw(ctx)
+		if err == nil && !json.Valid(out.Object) {
+			out.Object = nil
+			err = errors.New("invalid server version JSON")
+		}
 	} else if req.Resource == "api-groups" || req.Resource == "api-resources" || req.Resource == "openapi" {
 		resource = "API discovery"
 		path := "/apis"
