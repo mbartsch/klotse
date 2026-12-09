@@ -1,5 +1,7 @@
 """Exercise the actual Python/Go Overview seam against a synthetic Kubernetes API."""
 
+import base64
+import gzip
 import io
 import json
 from unittest.mock import Mock
@@ -19,6 +21,12 @@ from klotse.k8s.overview_backend import GoLogStream, OverviewBackend
 
 @pytest.mark.skipif(not os.environ.get("KLOTSE_TEST_GO_BACKEND"), reason="build the optional Go backend first")
 def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
+    def helm_release_data(revision, status):
+        release = {"name": "web", "namespace": "demo", "version": revision, "info": {"status": status},
+                   "chart": {"metadata": {"name": "web", "version": "1.0.0"}, "values": {"replicas": 1}},
+                   "config": {"replicas": revision}, "manifest": "kind: Secret"}
+        return base64.b64encode(base64.b64encode(gzip.compress(json.dumps(release).encode()))).decode()
+
     def pod(name, phase, waiting=None):
         status = {"phase": phase}
         if waiting:
@@ -197,6 +205,15 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "name": "sh.helm.release.v1.web.v2", "namespace": "demo",
                     "labels": {"owner": "helm", "name": "web", "version": "2", "status": "deployed"},
                 }}]}
+            elif path.path == "/api/v1/namespaces/demo/secrets" and options.get("labelSelector") == ["owner=helm,name=web"]:
+                assert "PartialObjectMetadataList" in self.headers["Accept"]
+                payload = {"metadata": {}, "items": [{"metadata": {
+                    "name": f"sh.helm.release.v1.web.v{revision}", "namespace": "demo",
+                    "labels": {"owner": "helm", "name": "web", "version": str(revision), "status": status},
+                }} for revision, status in ((1, "superseded"), (2, "deployed"))] + [{"metadata": {
+                    "name": "sh.helm.release.v1.web.v3/../../sample", "namespace": "demo",
+                    "labels": {"owner": "helm", "name": "web", "version": "3", "status": "deployed"},
+                }}]}
             elif path.path == "/api/v1/namespaces/demo/secrets" and "as=Table" in self.headers["Accept"]:
                 assert options["includeObject"] == ["Metadata"]
                 payload = {"kind": "Table", "columnDefinitions": [{"name": "Type"}, {"name": "Data"}],
@@ -217,6 +234,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path == "/api/v1/namespaces/demo/secrets/sample":
                 payload = {"metadata": {"name": "sample", "namespace": "demo"},
                            "type": "Opaque", "data": {"example": "c3ludGhldGlj"}}
+            elif path.path in ("/api/v1/namespaces/demo/secrets/sh.helm.release.v1.web.v1",
+                               "/api/v1/namespaces/demo/secrets/sh.helm.release.v1.web.v2"):
+                revision = int(path.path.rsplit(".v", 1)[1])
+                payload = {"metadata": {"name": path.path.rsplit("/", 1)[1], "namespace": "demo"},
+                           "type": "helm.sh/release.v1",
+                           "data": {"release": helm_release_data(revision, "deployed" if revision == 2 else "superseded")}}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
                 metadata_only = "PartialObjectMetadataList" in self.headers["Accept"]
                 if not metadata_only:
@@ -503,6 +526,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_namespaced_secret", unexpected_python_list)
                 releases = service.list_helm_releases("demo")
                 assert [(row.name, row.revision, row.status) for row in releases] == [("web", 2, "deployed")]
+                patch.setattr(service._core, "read_namespaced_secret", unexpected_python_list)
+                detail = service.helm_release("demo", "web")
+                assert detail["summary"]["revision"] == 2
+                assert [revision["revision"] for revision in detail["history"]] == [2, 1]
+                assert detail["skipped"] == 1
                 for method in ("get_api_resources", "get_cluster_custom_object", "get_namespaced_custom_object",
                                "list_namespaced_custom_object"):
                     patch.setattr(service._custom, method, unexpected_python_list)

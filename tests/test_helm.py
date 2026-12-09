@@ -179,6 +179,7 @@ def secret(rel=None, data=None):
 def detail_service(secrets):
     seen = []
     svc = object.__new__(KubeService)
+    svc.overview_backend = None
     svc._core = SimpleNamespace(list_namespaced_secret=lambda ns, **kw: seen.append((ns, kw)) or SimpleNamespace(
         items=secrets, metadata=SimpleNamespace(_continue=None)))
     return svc, seen

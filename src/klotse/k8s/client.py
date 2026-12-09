@@ -1038,7 +1038,23 @@ class KubeService:
         if not helm.VALID_NAME.fullmatch(name or ""):
             raise helm.HelmError(f"'{name}' is not a release name.")
         found, skipped = [], 0
-        for secret in self._iter_list(self._core.list_namespaced_secret, namespace, label_selector=f"{helm.LABEL_SELECTOR},name={name}"):
+        selector = f"{helm.LABEL_SELECTOR},name={name}"
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            revisions = self._secret_metadata(namespace, selector)
+            secrets = []
+            prefix = f"sh.helm.release.v1.{name}.v"
+            for item in revisions:
+                secret_name = ((item.get("metadata") or {}).get("name"))
+                revision = secret_name[len(prefix):] if isinstance(secret_name, str) and secret_name.startswith(prefix) else ""
+                if not revision.isascii() or not revision.isdigit():
+                    skipped += 1
+                    continue
+                secrets.append(self._read_typed_object("", "secrets", "Secret", secret_name, namespace,
+                                                       self._core.read_namespaced_secret, timeout=30))
+        else:
+            secrets = self._iter_list(self._core.list_namespaced_secret, namespace, label_selector=selector)
+        for secret in secrets:
             try:
                 found.append(helm.decode_release((secret.data or {}).get("release", "")))
             except helm.HelmError:
