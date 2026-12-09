@@ -1905,6 +1905,34 @@ class KubeService:
 
     def _resource_items(self, key, namespace=None, **options):
         spec = SPEC_BY_KEY[key]
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy and key != "secrets":
+            group = {
+                "core": "", "apps": "apps", "batch": "batch",
+                "net": "networking.k8s.io", "storage": "storage.k8s.io",
+                "ext": "apiextensions.k8s.io", "rbac": "rbac.authorization.k8s.io",
+                "policy": "policy", "scheduling": "scheduling.k8s.io",
+                "discovery": "discovery.k8s.io", "coordination": "coordination.k8s.io",
+                "autoscaling": "autoscaling", "admission": "admissionregistration.k8s.io",
+            }.get(spec.api)
+            if group is not None:
+                try:
+                    with backend.slots, timings.timed("api-list", "go:list." + key, cluster=self._overview_context):
+                        items = backend.resources(
+                            self.kubeconfig, self._overview_context, namespace if spec.namespaced else None,
+                            self.page_size, self._overview_exec_env, group,
+                            "v2" if spec.api == "autoscaling" else "v1",
+                            "customresourcedefinitions" if key == "crds" else key,
+                            options.get("label_selector"), options.get("field_selector"),
+                        )
+                    list_type = "V1" + spec.kind + "List"
+                    if spec.api == "autoscaling":
+                        list_type = "V2HorizontalPodAutoscalerList"
+                    if key == "events" and hasattr(client, "CoreV1EventList"):
+                        list_type = "CoreV1EventList"
+                    return iter(self._deserialize_overview(items, list_type))
+                except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                    pass
         api = self._apis[spec.api]
         if not spec.namespaced:
             return self._iter_list(getattr(api, f"list_{spec.snake}"), **options)
@@ -1920,7 +1948,7 @@ class KubeService:
         if backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-list", "go:custom-resources", cluster=self._overview_context):
-                    items = backend.custom_resources(
+                    items = backend.resources(
                         self.kubeconfig, self._overview_context, namespace if namespaced else None, 500,
                         self._overview_exec_env, group, version, plural, label_selector, field_selector,
                     )

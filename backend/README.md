@@ -1,5 +1,7 @@
 # Local Go Overview prototype
 
+The Go helper also serves paginated built-in and custom resource lists. Python maps the results into existing rows and handles fallback. Secret lists still use the metadata-only path.
+
 The Workloads Overview uses Go for Pods, events, and paginated counts of Deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, and CronJobs. It uses the selected namespace, or all namespaces when no namespace is selected. These reads fall back to Python when the Go request fails.
 
 Startup lists the reads configured for Go in the status bar and on stderr when a console is available. The list describes the configured backend. Timing entries identify the reads that actually used Go.

@@ -250,8 +250,11 @@ func workloadCounts(ctx context.Context, client *coreclient.CoreV1Client, req re
 	return counts, nil
 }
 
-func customResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
-	path := "/apis/" + req.Group + "/" + req.APIVersion
+func listResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
+	path := "/api/" + req.APIVersion
+	if req.Group != "" {
+		path = "/apis/" + req.Group + "/" + req.APIVersion
+	}
 	if req.Namespace != "" {
 		path += "/namespaces/" + req.Namespace
 	}
@@ -303,10 +306,11 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
-	case "custom-list":
-		if len(validation.IsDNS1123Subdomain(req.Group)) != 0 ||
-			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 {
-			out.Error = "Invalid custom resource for Go list"
+	case "resource-list":
+		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			(req.Group == "" && req.Plural == "secrets") {
+			out.Error = "Invalid resource for Go list"
 			return out
 		}
 	default:
@@ -389,9 +393,9 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
-	} else if req.Resource == "custom-list" {
-		resource = "Custom resources"
-		out.Items, err = customResources(ctx, client, req)
+	} else if req.Resource == "resource-list" {
+		resource = "Resources"
+		out.Items, err = listResources(ctx, client, req)
 	} else if req.Resource == "workloads" {
 		resource = "Workloads"
 		out.Workloads, err = workloadCounts(ctx, client, req)

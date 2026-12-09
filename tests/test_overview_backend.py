@@ -86,6 +86,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
                            "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/configmaps":
+                assert options["labelSelector"] == ["team=one"]
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two"},
+                           "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -153,6 +158,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 rows = service.list_custom_objects("example.test", "v1", "widgets", True, "demo",
                                                    label_selector="team=one", field_selector="metadata.namespace=demo")
                 assert [row.name for row in rows] == ["first", "second"]
+                patch.setattr(service._core, "list_namespaced_config_map", unexpected_custom_list)
+                rows = service.list_resource("configmaps", "demo", label_selector="team=one")
+                assert [row.name for row in rows] == ["first", "second"]
             with monkeypatch.context() as patch:
                 resource_items = service._resource_items
                 patch.setattr(service, "_resource_items", lambda key, *args, **kwargs:
@@ -209,6 +217,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            rows = service.list_resource("configmaps", "demo", label_selector="team=one")
+            assert [row.name for row in rows] == ["first", "second"]
             assert service._cluster_overview_namespaces() == namespaces
             assert service._cluster_overview_nodes() == nodes
             assert service._cluster_overview_node_usage() == usage

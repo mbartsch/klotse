@@ -68,9 +68,9 @@ class OverviewBackend:
     def workloads(self, kubeconfig, context, namespace, page_size, exec_env):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="workloads")["workloads"]
 
-    def custom_resources(self, kubeconfig, context, namespace, page_size, exec_env, group, version, plural,
-                         label_selector, field_selector):
-        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="custom-list",
+    def resources(self, kubeconfig, context, namespace, page_size, exec_env, group, version, plural,
+                  label_selector, field_selector):
+        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-list",
                              group=group, apiVersion=version, plural=plural,
                              labelSelector=label_selector or "", fieldSelector=field_selector or "")["items"]
 
