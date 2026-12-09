@@ -33,6 +33,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
 
     class API(BaseHTTPRequestHandler):
         metrics_available = True
+        phase_counts = False
 
         def log_message(self, *_):
             pass
@@ -71,6 +72,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two", "remainingItemCount": 1},
                            "items": [pod("wait" if second else "ok", "Running")]}
+            elif path.path == "/api/v1/pods" and options.get("fieldSelector", [""])[0].startswith("status.phase="):
+                phase = options["fieldSelector"][0].split("=")[1]
+                payload = {"metadata": {}, "items": [pod(phase.lower(), phase)]}
+            elif path.path == "/api/v1/pods" and self.phase_counts and options.get("limit") == ["1"]:
+                payload = {"metadata": {"continue": "two", "remainingItemCount": 5999},
+                           "items": [pod("ok", "Running")]}
             elif path.path == "/api/v1/pods" and options.get("fieldSelector") == [
                 "spec.nodeName=node-a,status.phase!=Succeeded,status.phase!=Failed",
             ]:
@@ -199,6 +206,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert pager.done and pager.next() == []
                 patch.setattr(service._core, "list_pod_for_all_namespaces", unexpected_pod_page)
                 assert service.node_pod_counts(["node-a"]) == {"node-a": 2}
+                service.big = True
+                API.phase_counts = True
+                counts, lists, distribution = service._cluster_overview_pods()
+                assert counts == {"pods": 6000, "running": 5997, "pending": 1, "failed": 1, "by_phase": True}
+                assert lists["pending"][0].name == "pending" and distribution is None
+                service.big = False
+                API.phase_counts = False
                 service.page_size = 1
                 assert [row.name for row in service.list_pods("demo", "app=test", "spec.nodeName=node-a")] == ["ok", "wait"]
             with monkeypatch.context() as patch:

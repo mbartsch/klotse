@@ -2096,9 +2096,7 @@ class KubeService:
         Succeeded (few) are listed, with a field selector, and the rest is "running". This counts by pod **phase**: a pod that
         is crash-looping or terminating is still phase Running here (the Health check finds those). `counts["by_phase"]` is set so the
         UI can say so. Returns None (use the full pass) when the cluster is smaller than HUGE_PODS or the server gives no count."""
-        api = self._core
-        fn, args = (api.list_namespaced_pod, (namespace,)) if namespace else (api.list_pod_for_all_namespaces, ())
-        first = fn(*args, limit=1, _request_timeout=30)
+        first = self._pod_page(namespace, 1, None, {})
         remaining = getattr(first.metadata, "remaining_item_count", None) if first.metadata else None
         if remaining is None:
             return None
@@ -2109,12 +2107,12 @@ class KubeService:
         lists = {}
         for bucket, phase in (("pending", "Pending"), ("failed", "Failed")):
             kept, number = [], 0
-            for pod in self._iter_list(fn, *args, field_selector=f"status.phase={phase}"):
+            for pod in self._pod_items(namespace, field_selector=f"status.phase={phase}"):
                 number += 1
                 if len(kept) < OVERVIEW_LIST_CAP:
                     kept.append(map_pod(pod))
             counts[bucket], lists[bucket] = number, kept
-        finished = sum(1 for _ in self._iter_list(fn, *args, field_selector="status.phase=Succeeded"))
+        finished = sum(1 for _ in self._pod_items(namespace, field_selector="status.phase=Succeeded"))
         counts["running"] = max(0, total - counts["pending"] - counts["failed"] - finished)
         return counts, lists
 
@@ -2152,14 +2150,13 @@ class KubeService:
         backend = self.overview_backend
         if backend is None:
             return self._overview_pods(namespace, include_namespace_counts=True)
+        if backend.executable and not self.proxy and self.big:
+            counted = self._overview_pods_by_phase(namespace)
+            if counted is not None:
+                return (*counted, None)
         with backend.slots:
-            # The existing large-cluster phase shortcut and application proxy keep their Python paths.
             if not backend.executable or self.proxy:
                 return self._overview_pods(namespace, include_namespace_counts=True)
-            if self.big:
-                counted = self._overview_pods_by_phase(namespace)
-                if counted is not None:
-                    return (*counted, None)
             with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
                 result = backend.summary(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                          self._overview_exec_env)
