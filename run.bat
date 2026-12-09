@@ -41,6 +41,22 @@ echo installed> "%MARKER%"
 
 :run
 set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
+if defined KLOTSE_OVERVIEW_BACKEND goto launch
+where go >nul 2>nul
+if errorlevel 1 (
+  echo ERROR: Install Go 1.25+ or set KLOTSE_OVERVIEW_BACKEND=python. 1>&2
+  exit /b 1
+)
+set "KLOTSE_OVERVIEW_BACKEND=%~dp0%VENV%\klotse-overview-backend.exe"
+pushd backend
+go build -o "%KLOTSE_OVERVIEW_BACKEND%" .
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
+popd
+
+:launch
 if "%CHECK%"=="1" goto check
 if "%CONSOLE%"=="1" goto console
 start "" "%VENV%\Scripts\pythonw.exe" -m klotse

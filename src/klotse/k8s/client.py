@@ -2037,6 +2037,17 @@ class KubeService:
             lists = {bucket: [problem_row(pod) for pod in problems] for bucket, problems in result["problems"].items()}
             return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
 
+    def _cluster_overview_namespaces(self):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:overview.namespaces", cluster=self._overview_context):
+                    return backend.namespaces(self.kubeconfig, self._overview_context, self.page_size, self._overview_exec_env)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                # The Python list is also compatible with older Go helper binaries.
+                pass
+        return [ns.metadata.name for ns in self._iter_list(self._core.list_namespace)]
+
     def overview_cluster(self):
         # The five reads are independent and each is mostly waiting for the API server, so they run side by side: on a large
         # cluster (about 100 nodes, 2,700 pods) the one-after-another version took three times as long as `kubectl get pods -A`.
@@ -2050,7 +2061,7 @@ class KubeService:
             nodes_f = phase("overview.nodes", lambda: [map_node(n, include_raw=False) for n in self._iter_list(self._core.list_node)])
             pods_f = phase("overview.pods", self._cluster_overview_pods)
             events_f = phase("overview.events", self._overview_events)
-            spaces_f = phase("overview.namespaces", lambda: [ns.metadata.name for ns in self._iter_list(self._core.list_namespace)])
+            spaces_f = phase("overview.namespaces", self._cluster_overview_namespaces)
             usage_f = phase("overview.metrics", self.node_usage)
             nodes = nodes_f.result()
             counts, lists, namespace_counts = pods_f.result()

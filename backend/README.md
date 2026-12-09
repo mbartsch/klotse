@@ -1,6 +1,8 @@
 # Local Go Overview prototype
 
-Klotse's source launcher can use a Go child process for the cluster Overview's full Pod scan. The child uses the context's kubeconfig and returns counts by status, namespace and node, plus up to 500 pending Pods and 500 failed Pods for the existing drill-downs. The app owns the process and communicates over its private stdin and stdout pipes. Python handles the rest of the Overview.
+On the `go-port` branch, `run.sh` and `run.bat` build and select the Go helper by default. Install Go 1.25 or newer. Set `KLOTSE_OVERVIEW_BACKEND=python` to skip the build and use Python, or set it to an existing helper's absolute path. Direct `python -m klotse` launches use the standard Python path unless the variable is set.
+
+Klotse's source launcher can use a Go child process for the cluster Overview's full Pod scan and namespace list. The child uses the context's kubeconfig and returns counts by status, namespace and node, plus up to 500 pending Pods and 500 failed Pods for the existing drill-downs. It also returns namespace names so the distribution includes empty namespaces. The app owns the process and communicates over its private stdin and stdout pipes. Namespace reads use Python when the helper is unavailable, the Go read fails, or an application proxy is configured.
 
 ## Build and compare on macOS or Linux
 
@@ -12,9 +14,9 @@ KLOTSE_TIMINGS=1 KLOTSE_OVERVIEW_BACKEND=python ./run.sh
 KLOTSE_TIMINGS=1 KLOTSE_OVERVIEW_BACKEND=/tmp/klotse-overview-backend ./run.sh
 ```
 
-Run the commands separately. Reopen the same contexts and select the same cluster each time. Close the app between runs and copy each run's `timings.log` and any `timings.log.1` before the next run. Both modes allow two simultaneous Overview Pod scans. With the variable unset, Klotse uses the standard Python path and its existing scheduling.
+Run the commands separately. Reopen the same contexts and select the same cluster each time. Close the app between runs and copy each run's `timings.log` and any `timings.log.1` before the next run. Both comparison modes allow two simultaneous Overview Pod scans.
 
-Look for `go:overview.pods` entries to confirm which scans used Go. Klotse's application-level proxy and the existing big-cluster phase shortcut use Python in both modes. Keep these settings consistent when comparing runs. The binary is built separately and is opt-in. The app's other views, authentication checks, mutations and plugins continue using their existing paths.
+Look for `go:overview.pods` and `go:overview.namespaces` entries to confirm which reads used Go. The application-level proxy uses Python for both reads. The big-cluster phase shortcut also uses Python for Pod counts. Keep these settings consistent when comparing runs.
 
 Compare the displayed counts, maximum `gui_lag`, and time to the first usable Overview. The timing log's `rss_bytes` samples the Python process. To measure combined resident memory, sample both processes at the same time and add their RSS values. On macOS or Linux, `ps -axo pid,ppid,rss,command` shows RSS in KiB. Match the backend's parent PID to Klotse.
 

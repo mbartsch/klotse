@@ -16,7 +16,7 @@ from klotse.k8s.overview_backend import OverviewBackend
 
 
 @pytest.mark.skipif(not os.environ.get("KLOTSE_TEST_GO_BACKEND"), reason="build the optional Go backend first")
-def test_go_overview_matches_python_across_pages(tmp_path):
+def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
     def pod(name, phase, waiting=None):
         status = {"phase": phase}
         if waiting:
@@ -48,6 +48,12 @@ def test_go_overview_matches_python_across_pages(tmp_path):
                     "items": ([pod("bad", "Running", "CrashLoopBackOff"), pod("done", "Succeeded")]
                               if second else [pod("ok", "Running"), pod("wait", "Pending")]),
                 }
+            elif path.path == "/api/v1/namespaces":
+                second = options.get("continue") == ["two"]
+                payload = {
+                    "kind": "NamespaceList", "apiVersion": "v1", "metadata": {} if second else {"continue": "two"},
+                    "items": [{"metadata": {"name": "empty" if second else "demo"}}],
+                }
             else:
                 status, payload = 404, {}
             body = json.dumps(payload).encode()
@@ -74,9 +80,16 @@ def test_go_overview_matches_python_across_pages(tmp_path):
             service._api_client = client.ApiClient(cfg)
             service._core = client.CoreV1Api(service._api_client)
             expected = service._overview_pods(include_namespace_counts=True)
+            namespaces = service._cluster_overview_namespaces()
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
+            with monkeypatch.context() as patch:
+                def unexpected_python_list(**_kwargs):
+                    pytest.fail("The Go helper should list namespaces")
+
+                patch.setattr(service._core, "list_namespace", unexpected_python_list)
+                assert service._cluster_overview_namespaces() == namespaces == ["demo", "empty"]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(lambda _: service._cluster_overview_pods(), range(2)))
             for counts, problems, distribution in results:
@@ -89,6 +102,7 @@ def test_go_overview_matches_python_across_pages(tmp_path):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            assert service._cluster_overview_namespaces() == namespaces
             with pytest.raises(RuntimeError, match="unavailable"):
                 service._cluster_overview_pods()
         finally:

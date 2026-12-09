@@ -33,6 +33,7 @@ type request struct {
 	Namespace  string
 	PageSize   int64
 	ExecEnv    map[string]string
+	Resource   string
 }
 
 type summary struct {
@@ -44,11 +45,12 @@ type summary struct {
 }
 
 type response struct {
-	Version int      `json:"version"`
-	ID      int      `json:"id"`
-	Summary *summary `json:"summary,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Status  int32    `json:"status,omitempty"`
+	Version    int       `json:"version"`
+	ID         int       `json:"id"`
+	Summary    *summary  `json:"summary,omitempty"`
+	Namespaces *[]string `json:"namespaces,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Status     int32     `json:"status,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -117,6 +119,10 @@ func handle(ctx context.Context, req request) response {
 		out.Error = "Invalid Go overview request"
 		return out
 	}
+	if req.Resource != "" && req.Resource != "namespaces" {
+		out.Error = "Unknown Go overview resource"
+		return out
+	}
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	rules.ExplicitPath = req.Kubeconfig
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: req.Context})
@@ -145,9 +151,31 @@ func handle(ctx context.Context, req request) response {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
+	resource := "Pods"
+	if req.Resource == "namespaces" {
+		resource = "Namespaces"
+		names := make([]string, 0)
+		options := meta.ListOptions{Limit: req.PageSize}
+		for {
+			page, listErr := client.Namespaces().List(ctx, options)
+			if listErr != nil {
+				err = listErr
+				break
+			}
+			for _, namespace := range page.Items {
+				names = append(names, namespace.Name)
+			}
+			if page.Continue == "" {
+				out.Namespaces = &names
+				break
+			}
+			options.Continue = page.Continue
+		}
+	} else {
+		out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
+	}
 	if err != nil {
-		out.Error = "Go overview could not list Pods"
+		out.Error = "Go overview could not list " + resource
 		var status *apierrors.StatusError
 		if errors.As(err, &status) {
 			out.Status = status.ErrStatus.Code

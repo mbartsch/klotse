@@ -1,4 +1,4 @@
-"""Opt-in local process for Overview Pod reads, shared by every cluster."""
+"""Opt-in local process for Overview reads, shared by every cluster."""
 
 import json
 import subprocess
@@ -50,6 +50,12 @@ class OverviewBackend:
             process.stdin.close()
 
     def summary(self, kubeconfig, context, namespace, page_size, exec_env):
+        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="")["summary"]
+
+    def namespaces(self, kubeconfig, context, page_size, exec_env):
+        return self._request(kubeconfig, context, None, page_size, exec_env, resource="namespaces")["namespaces"]
+
+    def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource):
         pending = Future()
         with self._lock:
             if self._closed:
@@ -59,6 +65,7 @@ class OverviewBackend:
             request = json.dumps({
                 "version": 1, "id": request_id, "kubeconfig": kubeconfig or "", "context": context,
                 "namespace": namespace or "", "pageSize": page_size, "execEnv": exec_env,
+                "resource": resource,
             }).encode() + b"\n"
             if len(request) >= 1 << 20:
                 raise ValueError("The Go overview request exceeds its size limit")
@@ -81,7 +88,7 @@ class OverviewBackend:
             raise ApiException(status=status, reason=response["error"])
         if error := response.get("error"):
             raise RuntimeError(error)
-        return response["summary"]
+        return response
 
     def close(self):
         with self._lock:

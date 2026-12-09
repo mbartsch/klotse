@@ -47,7 +47,28 @@ if [ "$FORCE" = 1 ]; then
   echo installed > "$MARKER"
 fi
 
-export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    export PYTHONPATH="$(cygpath -w "$PWD/src")${PYTHONPATH:+;$PYTHONPATH}"
+    backend_extension=.exe
+    ;;
+  *)
+    export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+    backend_extension=
+    ;;
+esac
+if [ -z "${KLOTSE_OVERVIEW_BACKEND:-}" ]; then
+  if ! command -v go >/dev/null 2>&1; then
+    echo "ERROR: Install Go 1.25+ or set KLOTSE_OVERVIEW_BACKEND=python." >&2
+    exit 1
+  fi
+  backend="$PWD/$VENV/klotse-overview-backend$backend_extension"
+  (cd backend && go build -o "$backend" .)
+  export KLOTSE_OVERVIEW_BACKEND="$backend"
+  if [ "$backend_extension" = .exe ]; then
+    KLOTSE_OVERVIEW_BACKEND="$(cygpath -w "$backend")"
+  fi
+fi
 if [ "$CHECK" = 1 ]; then
   exec "$PY" -c "import klotse.ui.main_window, kubernetes, yaml; print('Klotse dependencies OK')"
 fi
