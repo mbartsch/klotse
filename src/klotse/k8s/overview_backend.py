@@ -209,9 +209,9 @@ class OverviewBackend:
                              **{"continue": token or ""}, labelSelector=options.get("label_selector", ""),
                              fieldSelector=options.get("field_selector", ""))["object"]
 
-    def table_page(self, kubeconfig, context, namespace, page_size, exec_env, plural, query):
+    def table_page(self, kubeconfig, context, namespace, page_size, exec_env, plural, query, group="", version="v1"):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-table",
-                             apiVersion="v1", plural=plural, **query)["object"]
+                             group=group, apiVersion=version, plural=plural, **query)["object"]
 
     def metadata_page(self, kubeconfig, context, namespace, page_size, exec_env, group, plural, token, selector):
         response = self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-list",

@@ -1905,10 +1905,20 @@ class KubeService:
                 headers[setting["key"]] = setting["value"]
         token, pages, items, spent = None, 0, 0, 0.0
         parts = path.split("/")
-        namespace = parts[4] if len(parts) == 6 and parts[3] == "namespaces" else None
+        group, version, namespace = "", "", None
+        if len(parts) == 4 and parts[1] == "api":
+            version = parts[2]
+        elif len(parts) == 6 and parts[1] == "api" and parts[3] == "namespaces":
+            version, namespace = parts[2], parts[4]
+        elif len(parts) == 5 and parts[1] == "apis":
+            group, version = parts[2], parts[3]
+        elif len(parts) == 7 and parts[1] == "apis" and parts[4] == "namespaces":
+            group, version, namespace = parts[2], parts[3], parts[5]
+        else:
+            group, version = None, None
         backend = self.overview_backend
         use_go = (backend is not None and backend.executable and not self.proxy
-                  and parts[-1] in ("pods", "secrets") and not params.keys() - {"labelSelector", "fieldSelector"})
+                  and group is not None and version is not None and not params.keys() - {"labelSelector", "fieldSelector"})
         while True:
             query = {**params, "limit": limit}
             if token:
@@ -1920,7 +1930,7 @@ class KubeService:
                     with backend.slot(self._overview_context):
                         table = backend.table_page(self.kubeconfig, self._overview_context, namespace, limit,
                                                    self._overview_exec_env, parts[-1],
-                                                   {k: v for k, v in query.items() if k != "limit"})
+                                                   {k: v for k, v in query.items() if k != "limit"}, group, version)
                 except (ApiException, OSError, RuntimeError, ValueError, KeyError):
                     use_go = False
             if table is None:

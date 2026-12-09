@@ -676,8 +676,9 @@ func handle(ctx context.Context, req request) response {
 			return out
 		}
 	case "resource-table":
-		if req.Group != "" || req.APIVersion != "v1" || (req.Plural != "pods" && req.Plural != "secrets") {
-			out.Error = "Unsupported resource table"
+		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 {
+			out.Error = "Invalid resource table"
 			return out
 		}
 	case "resource-list", "resource-get":

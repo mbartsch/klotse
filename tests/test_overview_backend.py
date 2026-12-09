@@ -96,6 +96,16 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                         {"name": "pods", "singularName": "pod", "kind": "PodMetrics", "namespaced": True, "verbs": ["get", "list"]},
                         {"name": "nodes", "singularName": "node", "kind": "NodeMetrics", "namespaced": False, "verbs": ["get", "list"]},
                 ]}
+            elif path.path == "/apis/aquasecurity.github.io/v1alpha1/vulnerabilityreports":
+                assert "as=Table" in self.headers["Accept"] and options["includeObject"] == ["Metadata"]
+                payload = {"kind": "Table", "metadata": {}, "columnDefinitions": [
+                    {"name": name} for name in ("Name", "Repository", "Tag", "Scanner", "Critical", "High", "Medium", "Low", "Unknown")
+                ], "rows": [{"cells": ["r1", "repo", "tag", "scanner", 1, 2, 3, 4, 5], "object": {"metadata": {
+                    "name": "r1", "namespace": "demo", "labels": {
+                        "trivy-operator.resource.kind": "Deployment", "trivy-operator.resource.name": "web",
+                        "trivy-operator.container.name": "app",
+                    },
+                }}}]}
             elif path.path == "/apis/aquasecurity.github.io/v1alpha1/namespaces/demo/vulnerabilityreports/r1":
                 payload = {"report": {"vulnerabilities": [{"vulnerabilityID": "CVE-1", "severity": "HIGH"}]}}
             elif path.path in ("/api/v1", "/apis/example.test/v1"):
@@ -537,6 +547,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                                "list_namespaced_custom_object"):
                     patch.setattr(service._custom, method, unexpected_python_list)
                 assert service.metrics_available()
+                patch.setattr(service._api_client.rest_client, "request", unexpected_python_list)
+                reports = service.trivy_reports("vulnerabilities")
+                assert [(row["report"], row["critical"], row["high"], row["workload"]) for row in reports] == [
+                    ("r1", 1, 2, "web")]
                 pod_sample = service.metrics_sample("Pod", "demo", "wait")
                 node_sample = service.metrics_sample("Node", name="node-a")
                 workload_sample = service.metrics_sample("Deployment", "demo", "web", "app=web")
