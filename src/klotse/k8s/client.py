@@ -912,6 +912,19 @@ class KubeService:
     def delete_pod(self, name, namespace, force=False, uid=""):
         """Delete one pod. With the `uid` of the pod the user chose, the server refuses to delete a replacement that took
         its name since the list was read (#651)."""
+        backend = self.overview_backend
+        # A retry without a UID could delete a replacement after a lost response.
+        if backend is not None and backend.executable and uid and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:pod.delete", cluster=self._overview_context, wait=wait):
+                    backend.delete_pod(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                       name, namespace, force, uid)
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         body = {}
         if force:
             body = {"grace_period_seconds": 0, "propagation_policy": "Background"}

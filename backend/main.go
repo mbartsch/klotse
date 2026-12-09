@@ -734,6 +734,11 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid node delete request"
 			return out
 		}
+	case "pod-delete":
+		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
+			out.Error = "Invalid Pod delete request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -904,6 +909,21 @@ func handle(ctx context.Context, req request) response {
 		}
 		if err = client.Nodes().Delete(ctx, req.Name, *options); err != nil {
 			setAPIError(&out, err, "Go could not delete the node")
+		}
+		return out
+	}
+	if req.Resource == "pod-delete" {
+		options := &meta.DeleteOptions{}
+		if req.UID != "" {
+			uid := types.UID(req.UID)
+			options.Preconditions = &meta.Preconditions{UID: &uid}
+		}
+		if req.Force {
+			grace, propagation := int64(0), meta.DeletePropagationBackground
+			options.GracePeriodSeconds, options.PropagationPolicy = &grace, &propagation
+		}
+		if err = client.Pods(req.Namespace).Delete(ctx, req.Name, *options); err != nil {
+			setAPIError(&out, err, "Go could not delete the Pod")
 		}
 		return out
 	}
