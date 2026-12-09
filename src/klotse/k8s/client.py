@@ -1046,6 +1046,12 @@ class KubeService:
                 api, snake, namespaced = found
                 try:
                     reader = getattr(api, f"read_namespaced_{snake}") if namespaced else getattr(api, f"read_{snake}")
+                    if kind in service._RELATED_BUILT_IN:
+                        api_key = service._RELATED_BUILT_IN[kind][0]
+                        return _raw(service._read_typed_object(
+                            "" if api_key == "core" else api_key, snake.replace("_", "") + "s",
+                            kind, name, namespace if namespaced else None, reader,
+                        ))
                     return _raw(reader(name, namespace, _request_timeout=15) if namespaced else reader(name, _request_timeout=15))
                 except ApiException:
                     return None
@@ -1057,6 +1063,9 @@ class KubeService:
                 api, snake, namespaced = found
                 options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
                 try:
+                    if kind == "Pod":
+                        return [_raw(i) for i in itertools.islice(service._pod_items(namespace, **options),
+                                                                   related.SCAN_LIMIT + 1)]
                     if not namespaced:
                         fn, args = getattr(api, f"list_{snake}"), ()
                     elif namespace:
@@ -1071,7 +1080,10 @@ class KubeService:
 
     def list_service_names(self, namespace):
         """Names of the services of a namespace, for the Ingress editor's backend boxes."""
-        return [s.metadata.name for s in self._iter_list(self._core.list_namespaced_service, namespace)]
+        items = self._go_typed_list("", "v1", "services", "V1ServiceList", namespace, {})
+        if items is None:
+            items = self._iter_list(self._core.list_namespaced_service, namespace)
+        return [s.metadata.name for s in items]
 
     def list_pod_labels(self, namespace):
         """[(key, value)] of the labels on the pods of a namespace, for the selector boxes (metadata only, paged)."""

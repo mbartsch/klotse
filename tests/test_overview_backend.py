@@ -128,6 +128,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
                            "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/services":
+                payload = {"metadata": {}, "items": [{"metadata": {"name": "web", "namespace": "demo"}}]}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
                 assert options["labelSelector"] == ["team=one"]
                 second = options.get("continue") == ["two"]
@@ -263,6 +265,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                                                    label_selector="team=one", field_selector="metadata.namespace=demo")
                 assert [row.name for row in rows] == ["first", "second"]
                 patch.setattr(service._core, "list_namespaced_config_map", unexpected_custom_list)
+                patch.setattr(service._core, "list_namespaced_service", unexpected_custom_list)
+                assert service.list_service_names("demo") == ["web"]
                 rows = service.list_resource("configmaps", "demo", label_selector="team=one")
                 assert [row.name for row in rows] == ["first", "second"]
             with monkeypatch.context() as patch:
