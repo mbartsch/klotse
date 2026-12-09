@@ -69,7 +69,8 @@ def make_splash():
 
 
 def splash_message(splash, text):
-    """Show `text` on the splash. showMessage repaints at once, so no event processing runs mid-restore."""
+    """Show `text` on the splash. Qt's showMessage also processes pending events, so queued worker answers run
+    here, between clusters (restore_clusters calls this before opening the next one, never mid-way)."""
     splash.showMessage(text, Qt.AlignBottom | Qt.AlignHCenter, QApplication.palette().windowText().color())
 
 
