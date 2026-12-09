@@ -863,6 +863,14 @@ class KubeService:
                   "DaemonSet": "patch_namespaced_daemon_set"}.get(kind)
         if method is None:
             raise ValueError(f"Restarting {kind} is not supported")
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            # A second restart with a fresh timestamp would trigger another rollout after an ambiguous response.
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:resource.restart", cluster=self._overview_context, wait=wait):
+                backend.restart_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                         kind, name, namespace, stamp)
+            return
         getattr(self._apps, method)(name, namespace, body)
 
     @staticmethod

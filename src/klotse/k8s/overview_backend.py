@@ -192,6 +192,10 @@ class OverviewBackend:
                                  kind=kind, manifest=manifest)
         return response.get("object")
 
+    def restart_resource(self, kubeconfig, context, exec_env, kind, name, namespace, timestamp):
+        self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-restart",
+                      kind=kind, name=name, timestamp=timestamp)
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

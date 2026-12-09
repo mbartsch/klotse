@@ -59,6 +59,7 @@ type request struct {
 	Patch                           json.RawMessage
 	Manifest                        json.RawMessage
 	PropagationPolicy               string
+	Timestamp                       string
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -177,6 +178,19 @@ func createResourceRoute(kind string) (deleteRoute, bool) {
 	case "Deployment", "StatefulSet", "DaemonSet", "Service", "Ingress", "NetworkPolicy",
 		"Job", "CronJob", "ConfigMap", "Secret":
 		return deletableResources[kind], true
+	default:
+		return deleteRoute{}, false
+	}
+}
+
+func restartResourceRoute(kind string) (deleteRoute, bool) {
+	switch kind {
+	case "Deployment":
+		return deleteRoute{"apps", "v1", "deployments", true}, true
+	case "StatefulSet":
+		return deleteRoute{"apps", "v1", "statefulsets", true}, true
+	case "DaemonSet":
+		return deleteRoute{"apps", "v1", "daemonsets", true}, true
 	default:
 		return deleteRoute{}, false
 	}
@@ -905,6 +919,17 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid resource create request"
 			return out
 		}
+	case "resource-restart":
+		_, ok := restartResourceRoute(req.Kind)
+		if !ok || len(validation.IsDNS1123Label(req.Namespace)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
+			out.Error = "Invalid workload restart request"
+			return out
+		}
+		if _, err := time.Parse(time.RFC3339, req.Timestamp); err != nil {
+			out.Error = "Invalid workload restart timestamp"
+			return out
+		}
 	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -1199,6 +1224,20 @@ func handle(ctx context.Context, req request) response {
 			setAPIError(&out, createErr, "Go could not create the resource")
 		} else {
 			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "resource-restart" {
+		route, _ := restartResourceRoute(req.Kind)
+		patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"template": map[string]any{
+			"metadata": map[string]any{"annotations": map[string]string{
+				"kubectl.kubernetes.io/restartedAt": req.Timestamp,
+			}},
+		}}})
+		path := "/apis/" + route.group + "/" + route.version + "/namespaces/" + req.Namespace + "/" + route.plural + "/" + req.Name
+		if err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).
+			Timeout(30 * time.Second).Do(ctx).Error(); err != nil {
+			setAPIError(&out, err, "Go could not restart the workload")
 		}
 		return out
 	}
