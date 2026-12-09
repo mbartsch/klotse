@@ -2,7 +2,7 @@
 
 The Go helper reads metrics-server lists and individual Pod usage samples. Klotse uses the existing CPU and memory quantity conversions.
 
-The Go helper also serves API discovery, OpenAPI v3 documents, paginated built-in and custom resource lists, Pod details, named workload owner reads, Secret details, and Pod log snapshots. Python maps the results into existing rows and handles fallback. Go requests only metadata for Secret lists and returns only the metadata fields, even if an API server sends a full object.
+The Go helper also serves API discovery, OpenAPI v3 documents, paginated built-in and custom resource lists, Pod details, named workload owner reads, Secret details, and bounded or live Pod log reads. Python maps the results into existing rows and handles fallback. Go requests only metadata for Secret lists and returns only the metadata fields, even if an API server sends a full object.
 
 The Workloads Overview uses Go for Pods, events, and paginated counts of Deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, and CronJobs. It uses the selected namespace, or all namespaces when no namespace is selected. These reads fall back to Python when the Go request fails.
 

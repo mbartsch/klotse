@@ -37,6 +37,9 @@ type request struct {
 	Continue                        string
 	Container                       string
 	TailLines, LimitBytes           int64
+	StreamTailLines                 *int64
+	SinceSeconds                    *int64
+	Timestamps, Follow              bool
 	Previous                        bool
 	Version                         int
 	ID                              int
@@ -360,6 +363,95 @@ func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (
 	return &data, err
 }
 
+func streamPodLog(input io.Reader, output *bufio.Writer) int {
+	var req request
+	if err := json.NewDecoder(io.LimitReader(input, 1<<20)).Decode(&req); err != nil {
+		return writeStreamHeader(output, response{Version: protocol, Error: "Invalid Go Pod log stream request"})
+	}
+	if req.Version != protocol || req.Resource != "pod-log-stream" || req.Context == "" ||
+		len(validation.IsDNS1123Label(req.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+		(req.Container != "" && len(validation.IsDNS1123Label(req.Container)) != 0) ||
+		(req.StreamTailLines != nil && *req.StreamTailLines < 0) ||
+		(req.SinceSeconds != nil && *req.SinceSeconds < 0) {
+		return writeStreamHeader(output, response{Version: protocol, ID: req.ID, Error: "Invalid Go Pod log stream request"})
+	}
+	client, err := newCoreClient(req, 0)
+	if err != nil {
+		return writeStreamHeader(output, response{Version: protocol, ID: req.ID, Error: err.Error()})
+	}
+	options := &core.PodLogOptions{Container: req.Container, Previous: req.Previous,
+		Timestamps: req.Timestamps, Follow: req.Follow && !req.Previous, SinceSeconds: req.SinceSeconds,
+		TailLines: req.StreamTailLines}
+	stream, err := client.Pods(req.Namespace).GetLogs(req.Name, options).Stream(context.Background())
+	if err != nil {
+		out := response{Version: protocol, ID: req.ID, Error: "Go overview could not open Pod log stream"}
+		if status, ok := err.(apierrors.APIStatus); ok {
+			out.Status = status.Status().Code
+		}
+		return writeStreamHeader(output, out)
+	}
+	defer stream.Close()
+	if code := writeStreamHeader(output, response{Version: protocol, ID: req.ID}); code != 0 {
+		return code
+	}
+	buffer := make([]byte, 32<<10)
+	for {
+		n, readErr := stream.Read(buffer)
+		if n > 0 {
+			if _, err := output.Write(buffer[:n]); err != nil || output.Flush() != nil {
+				return 1
+			}
+		}
+		if readErr == io.EOF {
+			return 0
+		}
+		if readErr != nil {
+			return 1
+		}
+	}
+}
+
+func writeStreamHeader(output *bufio.Writer, out response) int {
+	if err := json.NewEncoder(output).Encode(out); err != nil {
+		return 1
+	}
+	if err := output.Flush(); err != nil {
+		return 1
+	}
+	if out.Error != "" {
+		return 1
+	}
+	return 0
+}
+
+func newCoreClient(req request, timeout time.Duration) (*coreclient.CoreV1Client, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = req.Kubeconfig
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: req.Context})
+	cfg, err := loader.ClientConfig()
+	if err != nil {
+		return nil, errors.New("Go overview could not load kubeconfig for the selected context")
+	}
+	if cfg.ExecProvider != nil && len(req.ExecEnv) != 0 {
+		env := cfg.ExecProvider.Env[:0]
+		for _, entry := range cfg.ExecProvider.Env {
+			if _, overridden := req.ExecEnv[entry.Name]; !overridden {
+				env = append(env, entry)
+			}
+		}
+		for name, value := range req.ExecEnv {
+			env = append(env, clientapi.ExecEnvVar{Name: name, Value: value})
+		}
+		cfg.ExecProvider.Env = env
+	}
+	cfg.Timeout = timeout
+	client, err := coreclient.NewForConfig(cfg)
+	if err != nil {
+		return nil, errors.New("Go overview could not initialize the Kubernetes client")
+	}
+	return client, nil
+}
+
 func serverMetrics(ctx context.Context, client *coreclient.CoreV1Client) (*string, error) {
 	const maxBytes = 8 << 20
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -426,30 +518,9 @@ func handle(ctx context.Context, req request) response {
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
-	rules := clientcmd.NewDefaultClientConfigLoadingRules()
-	rules.ExplicitPath = req.Kubeconfig
-	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: req.Context})
-	cfg, err := loader.ClientConfig()
+	client, err := newCoreClient(req, 30*time.Second)
 	if err != nil {
-		out.Error = "Go overview could not load kubeconfig for the selected context"
-		return out
-	}
-	if cfg.ExecProvider != nil && len(req.ExecEnv) != 0 {
-		env := cfg.ExecProvider.Env[:0]
-		for _, entry := range cfg.ExecProvider.Env {
-			if _, overridden := req.ExecEnv[entry.Name]; !overridden {
-				env = append(env, entry)
-			}
-		}
-		for name, value := range req.ExecEnv {
-			env = append(env, clientapi.ExecEnvVar{Name: name, Value: value})
-		}
-		cfg.ExecProvider.Env = env
-	}
-	cfg.Timeout = 30 * time.Second
-	client, err := coreclient.NewForConfig(cfg)
-	if err != nil {
-		out.Error = "Go overview could not initialize the Kubernetes client"
+		out.Error = err.Error()
 		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -643,5 +714,8 @@ func serve(input io.Reader, output io.Writer) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--pod-log-stream" {
+		os.Exit(streamPodLog(os.Stdin, bufio.NewWriter(os.Stdout)))
+	}
 	serve(os.Stdin, os.Stdout)
 }

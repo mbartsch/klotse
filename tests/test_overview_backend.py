@@ -1,5 +1,6 @@
 """Exercise the actual Python/Go Overview seam against a synthetic Kubernetes API."""
 
+import io
 import json
 from unittest.mock import Mock
 import os
@@ -13,7 +14,7 @@ import yaml
 from kubernetes import client
 
 from klotse.k8s.client import KubeService
-from klotse.k8s.overview_backend import OverviewBackend
+from klotse.k8s.overview_backend import GoLogStream, OverviewBackend
 
 
 @pytest.mark.skipif(not os.environ.get("KLOTSE_TEST_GO_BACKEND"), reason="build the optional Go backend first")
@@ -51,7 +52,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 return
             if path.path == "/api/v1/namespaces/demo/pods/wait/log":
                 assert options["container"] == ["app"] and options["tailLines"] == ["2"]
-                assert options["previous"] == ["true"] and options["limitBytes"] == ["4"]
+                if "limitBytes" in options:
+                    assert options["previous"] == ["true"] and options["limitBytes"] == ["4"]
+                else:
+                    assert options["timestamps"] == ["true"] and options["sinceSeconds"] == ["5"]
+                    assert options["follow"] == ["true"]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")
                 self.end_headers()
@@ -315,6 +320,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.read_pod_log("demo", "wait", "app", 2, True, limit_bytes=4) == (
                     "abc\ufffd\n[later bytes cut: the server exceeded the log limit]\n"
                 )
+                log_stream = service.open_log_stream("demo", "wait", "app", 2, timestamps=True, since_seconds=5)
+                try:
+                    assert b"".join(log_stream.stream(1024)) == b"abc\xfflater"
+                finally:
+                    log_stream.close()
                 patch.setattr(service._core, "read_namespaced_secret", unexpected_pod_read)
                 secret = service.read_secret("demo", "sample")
                 assert secret.secret_data == {"example": "c3ludGhldGlj"}
@@ -476,3 +486,40 @@ def test_slot_limits_each_cluster_and_reports_the_wait():
         assert waits == []
     waiter.join(5)
     assert waits and waits[0][0] == "a" and waits[0][1] >= 0.2
+
+
+def test_go_log_stream_shutdown_terminates_its_helper():
+    class Process:
+        terminated = False
+        stdout = io.BytesIO()
+
+        def poll(self):
+            return 0 if self.terminated else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, **_kwargs):
+            return 0
+
+    process = Process()
+    GoLogStream(process).connection.sock.shutdown(2)
+    assert process.terminated
+
+
+def test_go_log_stream_falls_back_when_helper_rejects_the_request():
+    class Process:
+        stdout = io.BytesIO(b'{"version":1,"id":0,"error":"unsupported"}\n')
+
+        def poll(self):
+            return 1
+
+        def wait(self, **_kwargs):
+            return 1
+
+    class Fallback:
+        def stream(self, _amount):
+            yield b"python"
+
+    stream = GoLogStream(Process(), fallback=Fallback)
+    assert b"".join(stream.stream(1024)) == b"python"

@@ -8,12 +8,69 @@ import time
 from concurrent.futures import Future
 from itertools import count
 from threading import Lock, Semaphore, Thread
+from types import SimpleNamespace
 
 from kubernetes.client.exceptions import ApiException
 
 
 PER_CLUSTER = 2  # requests one cluster may have in the Go child at once
 TOTAL = 8  # requests all clusters together may have there; backend/main.go maxConcurrent must match
+
+
+class _GoLogSocket:
+    def __init__(self, response):
+        self.response = response
+
+    def shutdown(self, _how):
+        self.response.close()
+
+
+class GoLogStream:
+    def __init__(self, process, fallback=None):
+        self._process = process
+        self._fallback = fallback
+        self._response = None
+        self.connection = SimpleNamespace(sock=_GoLogSocket(self))
+
+    def stream(self, amount):
+        try:
+            line = self._process.stdout.readline((1 << 20) + 1)
+            if not line.endswith(b"\n") or len(line) > 1 << 20:
+                raise RuntimeError("The Go Pod log stream returned an invalid response")
+            response = json.loads(line)
+            if response.get("version") != 1 or response.get("id") != 0:
+                raise RuntimeError("The Go Pod log stream returned an invalid response")
+            if status := response.get("status"):
+                raise ApiException(status=status, reason=response.get("error", "Pod log request failed"))
+            if error := response.get("error"):
+                raise RuntimeError(error)
+        except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+            self._stop_process()
+            if self._fallback is None:
+                raise
+            self._response = self._fallback()
+            yield from self._response.stream(amount)
+            return
+        while chunk := self._process.stdout.read1(amount):
+            yield chunk
+        if self._process.wait() != 0:
+            raise RuntimeError("The Go Pod log stream stopped unexpectedly")
+
+    def close(self):
+        if self._response is not None:
+            self._response.close()
+            return
+        self._stop_process()
+
+    def _stop_process(self):
+        if self._process.poll() is None:
+            self._process.terminate()
+        self._process.stdout.close()
+        try:
+            self._process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
 
 
 class OverviewBackend:
@@ -116,6 +173,36 @@ class OverviewBackend:
                                  name=pod, container=container or "", tailLines=tail, previous=previous,
                                  limitBytes=limit_bytes or 0)
         return base64.b64decode(response["log"], validate=True)
+
+    def pod_log_stream(self, kubeconfig, context, exec_env, namespace, pod, container, tail,
+                       timestamps, previous, since_seconds, follow, fallback=None):
+        request = json.dumps({
+            "version": 1, "id": 0, "kubeconfig": kubeconfig or "", "context": context,
+            "namespace": namespace, "pageSize": 1, "execEnv": exec_env,
+            "resource": "pod-log-stream", "name": pod, "container": container or "",
+            "streamTailLines": tail, "timestamps": timestamps, "previous": previous,
+            "sinceSeconds": since_seconds, "follow": follow,
+        }).encode() + b"\n"
+        if len(request) >= 1 << 20:
+            raise ValueError("The Go Pod log request exceeds its size limit")
+        process = subprocess.Popen(  # nosec B603 - local Go helper, no shell
+            [self.executable, "--pod-log-stream"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            process.stdin.write(request)
+            process.stdin.close()
+            return GoLogStream(process, fallback)
+        except Exception:
+            if process.poll() is None:
+                process.terminate()
+            process.stdout.close()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
 
     def pod_page(self, kubeconfig, context, namespace, page_size, exec_env, token, options):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="pod-page",

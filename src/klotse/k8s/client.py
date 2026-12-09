@@ -816,9 +816,23 @@ class KubeService:
         """Returns a streaming urllib3 response; the caller reads and closes it. Following is off for the previous
         instance (that container has ended, there is nothing more to follow)."""
         extra = {"since_seconds": int(since_seconds)} if since_seconds else {}
-        return self._core.read_namespaced_pod_log(pod, namespace, container=container, follow=follow and not previous,
-                                                  tail_lines=tail, timestamps=timestamps, previous=previous,
-                                                  _preload_content=False, **extra)
+
+        def python_stream():
+            return self._core.read_namespaced_pod_log(pod, namespace, container=container,
+                                                      follow=follow and not previous, tail_lines=tail,
+                                                      timestamps=timestamps, previous=previous,
+                                                      _preload_content=False, **extra)
+
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                return backend.pod_log_stream(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                              namespace, pod, container, tail, timestamps, previous,
+                                              int(since_seconds) if since_seconds else None, follow and not previous,
+                                              fallback=python_stream)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        return python_stream()
 
     @mutating
     def delete_pod(self, name, namespace, force=False, uid=""):
