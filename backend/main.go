@@ -52,6 +52,7 @@ type request struct {
 	TimeoutSeconds                  int64
 	Unschedulable                   bool
 	Replicas                        int64
+	Suspend                         bool
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -721,6 +722,11 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Go scale request"
 			return out
 		}
+	case "cronjob-suspend":
+		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
+			out.Error = "Invalid CronJob suspend request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -866,6 +872,19 @@ func handle(ctx context.Context, req request) response {
 		err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).Do(ctx).Error()
 		if err != nil {
 			setAPIError(&out, err, "Go could not scale the workload")
+		}
+		return out
+	}
+	if req.Resource == "cronjob-suspend" {
+		patch, marshalErr := json.Marshal(map[string]any{"spec": map[string]bool{"suspend": req.Suspend}})
+		if marshalErr != nil {
+			out.Error = "Could not encode CronJob patch"
+			return out
+		}
+		path := "/apis/batch/v1/namespaces/" + req.Namespace + "/cronjobs/" + req.Name
+		err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).Do(ctx).Error()
+		if err != nil {
+			setAPIError(&out, err, "Go could not update CronJob suspend state")
 		}
 		return out
 	}

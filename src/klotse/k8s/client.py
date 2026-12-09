@@ -825,6 +825,18 @@ class KubeService:
 
     @mutating
     def set_cronjob_suspended(self, name, namespace, suspend):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:cronjob.suspend", cluster=self._overview_context, wait=wait):
+                    backend.set_cronjob_suspended(self.kubeconfig, self._overview_context,
+                                                  self._overview_exec_env, name, namespace, bool(suspend))
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         self._apis["batch"].patch_namespaced_cron_job(name, namespace, {"spec": {"suspend": bool(suspend)}})
 
     def deployment_history(self, namespace, name):
