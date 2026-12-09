@@ -576,7 +576,8 @@ class KubeService:
         ns = (body.get("metadata") or {}).get("namespace") or "default"
         metadata = body.get("metadata") or {}
         backend = getattr(self, "overview_backend", None)
-        if (backend is not None and backend.executable and not self.proxy and metadata.get("name")
+        if (backend is not None and backend.executable and not self.proxy and not getattr(_dry, "on", False)
+                and metadata.get("name")
                 and not metadata.get("generateName")):
             # Do not retry a create after an ambiguous response; a second POST could create another object.
             with backend.slot(self._overview_context) as wait, timings.timed(
@@ -643,7 +644,8 @@ class KubeService:
         can_replace = kind in {"Namespace", "Pod", "Node", "ReplicaSet", "Deployment", "StatefulSet"} or (
             spec is not None and spec.editable)
         backend = getattr(self, "overview_backend", None)
-        if can_replace and backend is not None and backend.executable and not self.proxy:
+        if (can_replace and backend is not None and backend.executable and not self.proxy
+                and not getattr(_dry, "on", False)):
             try:
                 with backend.slot(self._overview_context) as wait, timings.timed(
                         "api-write", "go:resource.replace", cluster=self._overview_context, wait=wait):
@@ -1410,7 +1412,8 @@ class KubeService:
         namespace = (body.get("metadata") or {}).get("namespace") or "default"
         backend = getattr(self, "overview_backend", None)
         metadata = body.get("metadata") or {}
-        if (backend is not None and backend.executable and not self.proxy and metadata.get("name")
+        if (backend is not None and backend.executable and not self.proxy and not getattr(_dry, "on", False)
+                and metadata.get("name")
                 and not metadata.get("generateName")):
             # Do not retry a create after an ambiguous response; a generated name could create a second object.
             with backend.slot(self._overview_context) as wait, timings.timed(
@@ -1427,7 +1430,7 @@ class KubeService:
         """Replace an instance with the edited manifest. The manifest carries the resourceVersion it was read with, so an
         object changed by someone else meanwhile is refused (409) instead of overwritten."""
         backend = getattr(self, "overview_backend", None)
-        if backend is not None and backend.executable and not self.proxy:
+        if backend is not None and backend.executable and not self.proxy and not getattr(_dry, "on", False):
             try:
                 with backend.slot(self._overview_context) as wait, timings.timed(
                         "api-write", "go:custom.replace", cluster=self._overview_context, wait=wait):
