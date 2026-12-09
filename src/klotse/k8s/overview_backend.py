@@ -288,9 +288,9 @@ class OverviewBackend:
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-table",
                              group=group, apiVersion=version, plural=plural, **query)["object"]
 
-    def authorization_review(self, kubeconfig, context, namespace, exec_env, mode, **fields):
+    def authorization_review(self, kubeconfig, context, namespace, exec_env, mode, timeout_seconds=30, **fields):
         return self._request(kubeconfig, context, namespace, 1, exec_env, resource="authorization-review",
-                             authorizationMode=mode, timeoutSeconds=30, **fields)["object"]
+                             authorizationMode=mode, timeoutSeconds=timeout_seconds, **fields)["object"]
 
     def metadata_page(self, kubeconfig, context, namespace, page_size, exec_env, group, plural, token, selector):
         response = self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-list",

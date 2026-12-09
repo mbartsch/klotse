@@ -528,20 +528,38 @@ class KubeService:
                 core.get_api_resources(_request_timeout=10)  # fail fast on bad creds/unreachable
             except MaxRetryError as e:
                 raise ConnectionError(f"Cannot reach the API server at {cfg.host}") from e
-        try:
-            # Discovery can answer without a token on some clusters, so a rejected token would only show on the first list.
-            # An access review needs a valid token and no extra rights (every signed-in user may create one), so a 401 here
-            # fails the connection and the user sees the sign-in advice. Other answers are not treated as failures.
-            client.AuthorizationV1Api(api).create_self_subject_access_review(
-                {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
-                 "spec": {"resourceAttributes": {"verb": "list", "resource": "namespaces"}}}, _request_timeout=10)
-        except ApiException as e:
-            if e.status == 401:
-                helper = connect_help.auth_info(self.kubeconfig, context).get("exec") or ""
-                how = (f"Sign in to the cluster again with its sign-in helper (`{helper}`), then connect"
-                       if helper else "Sign in to the cluster again, then connect")
-                raise ConnectionError(f"The cluster did not accept the credentials (401 Unauthorized). {how}. "
-                                      "Klotse does not run the sign-in: run it in a terminal first.") from e
+        def unauthenticated(error):
+            helper = connect_help.auth_info(self.kubeconfig, context).get("exec") or ""
+            how = (f"Sign in to the cluster again with its sign-in helper (`{helper}`), then connect"
+                   if helper else "Sign in to the cluster again, then connect")
+            raise ConnectionError(f"The cluster did not accept the credentials (401 Unauthorized). {how}. "
+                                  "Klotse does not run the sign-in: run it in a terminal first.") from error
+
+        # Discovery can answer without a token on some clusters, so a rejected token would only show on the first list.
+        # An access review needs a valid token and no extra rights (every signed-in user may create one), so a 401 here
+        # fails the connection and the user sees the sign-in advice. Other answers are not treated as failures.
+        checked_by_go = False
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(context) as wait, timings.timed("connect", "go:credentials-review", cluster=context, wait=wait):
+                    backend.authorization_review(self.kubeconfig, context, "", variables or {}, "check",
+                                                 timeout_seconds=10,
+                                                 authorizationVerb="list", authorizationResource="namespaces")
+                checked_by_go = True
+            except ApiException as e:
+                if e.status == 401:
+                    unauthenticated(e)
+                checked_by_go = True
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        if not checked_by_go:
+            try:
+                client.AuthorizationV1Api(api).create_self_subject_access_review(
+                    {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+                     "spec": {"resourceAttributes": {"verb": "list", "resource": "namespaces"}}}, _request_timeout=10)
+            except ApiException as e:
+                if e.status == 401:
+                    unauthenticated(e)
         if self.overview_backend is not None:
             self._overview_context = context
             self._overview_exec_env = dict(variables or {})
