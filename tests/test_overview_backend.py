@@ -116,7 +116,16 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 if path.path.endswith("/demo/pods"):
                     payload["items"] = [item for item in payload["items"] if item["metadata"]["name"] != "ok"]
             elif path.path == "/apis/metrics.k8s.io/v1beta1/namespaces/demo/pods/wait" and self.metrics_available:
-                payload = {"containers": [{"name": "app", "usage": {"cpu": "250m", "memory": "32Mi"}}]}
+                payload = {"metadata": {"name": "wait", "namespace": "demo"}, "timestamp": "2026-01-01T00:00:00Z",
+                           "containers": [{"name": "app", "usage": {"cpu": "250m", "memory": "32Mi"}}]}
+            elif path.path == "/apis/metrics.k8s.io/v1beta1/namespaces/demo/pods" and self.metrics_available:
+                assert options["labelSelector"] == ["app=web"]
+                payload = {"items": [{"metadata": {"name": "web-1", "namespace": "demo"},
+                                      "timestamp": "2026-01-01T00:00:00Z",
+                                      "containers": [{"name": "app", "usage": {"cpu": "100m", "memory": "64Mi"}}]}]}
+            elif path.path == "/apis/metrics.k8s.io/v1beta1/nodes/node-a" and self.metrics_available:
+                payload = {"metadata": {"name": "node-a"}, "timestamp": "2026-01-01T00:00:00Z",
+                           "usage": {"cpu": "500m", "memory": "2Gi"}}
             elif path.path == "/apis/metrics.k8s.io/v1beta1/nodes" and self.metrics_available:
                 payload = {"items": [
                     {"metadata": {"name": "node-a"}, "usage": {"cpu": "250m", "memory": "512Mi"}},
@@ -489,6 +498,15 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_namespaced_secret", unexpected_python_list)
                 releases = service.list_helm_releases("demo")
                 assert [(row.name, row.revision, row.status) for row in releases] == [("web", 2, "deployed")]
+                for method in ("get_cluster_custom_object", "get_namespaced_custom_object", "list_namespaced_custom_object"):
+                    patch.setattr(service._custom, method, unexpected_python_list)
+                pod_sample = service.metrics_sample("Pod", "demo", "wait")
+                node_sample = service.metrics_sample("Node", name="node-a")
+                workload_sample = service.metrics_sample("Deployment", "demo", "web", "app=web")
+                assert pod_sample["app"][1:] == (0.25, 32.0)
+                assert node_sample["node"][1:] == (0.5, 2048.0)
+                assert workload_sample["web-1"][1:] == (0.1, 64.0)
+                assert service.metrics_sample("Pod", "demo", "gone") == {}
                 service.big = True
                 assert service._cluster_overview_events()[0][0].name == "warning-24"
                 service.big = False

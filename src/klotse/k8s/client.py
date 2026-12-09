@@ -1640,6 +1640,28 @@ class KubeService:
         """One metrics-server reading for the usage chart: {line: (timestamp, cores, MiB)} for a Pod (a line per container, and a total),
         a Node (one line) or a set of pods picked by a label `selector` (a workload: a total and a line per pod). One small request, not
         a list of all pods. An object metrics-server has no reading for yet gives {}. Looking only."""
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-list", "go:metrics.sample", cluster=self._overview_context, wait=wait):
+                    if kind == "Node":
+                        item = backend.resource(self.kubeconfig, self._overview_context, None, self._overview_exec_env,
+                                                "metrics.k8s.io", "v1beta1", "nodes", name)
+                        return metrics_history.node_sample(item)
+                    if kind == "Pod":
+                        item = backend.resource(self.kubeconfig, self._overview_context, namespace, self._overview_exec_env,
+                                                "metrics.k8s.io", "v1beta1", "pods", name)
+                        return metrics_history.pod_sample(item)
+                    items = backend.resources(self.kubeconfig, self._overview_context, namespace, self.page_size,
+                                              self._overview_exec_env, "metrics.k8s.io", "v1beta1", "pods", selector, None)
+                    return metrics_history.workload_sample(items)
+            except ApiException as error:
+                if error.status == 404:
+                    return {}
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         api = self._custom
         try:
             if kind == "Node":

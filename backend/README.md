@@ -1,6 +1,6 @@
 # Local Go Overview prototype
 
-The Go helper reads metrics-server lists and individual Pod usage samples. Klotse uses the existing CPU and memory quantity conversions.
+The Go helper reads metrics-server lists and individual Node, Pod, and workload usage samples. Klotse uses the existing CPU and memory quantity conversions.
 
 The Go helper also serves API discovery, OpenAPI v3 documents, paginated built-in and custom resource lists, foreground resource watches, Pod details, named workload owner reads, Secret details, Helm release metadata lists, and bounded or live Pod log reads. Prometheus and VictoriaMetrics reads use Go for API-server service proxies, local port forwards, and direct URLs, with the configured auth, proxy, TLS, timeout, redirect and response-size limits. Python maps the results into existing rows and handles fallback. Go requests only metadata for Secret lists and watches, and returns only the metadata fields, even if an API server sends a full object.
 
