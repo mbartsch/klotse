@@ -1,5 +1,7 @@
 # Local Go Overview prototype
 
+The Workloads Overview uses the same Go Pod and event readers with the selected namespace. These reads fall back to Python when the Go request fails.
+
 Startup lists the reads configured for Go in the status bar and on stderr when a console is available. The list describes the configured backend. Timing entries identify the reads that actually used Go.
 
 On the `go-port` branch, `run.sh` and `run.bat` build and select the Go helper by default. Install Go 1.25 or newer. Set `KLOTSE_OVERVIEW_BACKEND=python` to skip the build and use Python, or set it to an existing helper's absolute path. Direct `python -m klotse` launches use the standard Python path unless the variable is set.

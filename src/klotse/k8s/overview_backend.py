@@ -58,8 +58,8 @@ class OverviewBackend:
     def nodes(self, kubeconfig, context, page_size, exec_env):
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="nodes")["nodes"]
 
-    def events(self, kubeconfig, context, page_size, exec_env, warnings_only):
-        return self._request(kubeconfig, context, None, page_size, exec_env, resource="events",
+    def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
+        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]
 
     def node_metrics(self, kubeconfig, context, page_size, exec_env):

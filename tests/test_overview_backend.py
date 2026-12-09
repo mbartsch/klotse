@@ -1,6 +1,7 @@
 """Exercise the actual Python/Go Overview seam against a synthetic Kubernetes API."""
 
 import json
+from unittest.mock import Mock
 import os
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,20 +44,22 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             if path.path == "/api/v1/namespaces/denied/pods":
                 status = 403
                 payload = {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": status}
-            elif path.path == "/api/v1/pods":
+            elif path.path in ("/api/v1/pods", "/api/v1/namespaces/demo/pods"):
                 second = options.get("continue") == ["two"]
                 payload = {
                     "kind": "PodList", "apiVersion": "v1", "metadata": {} if second else {"continue": "two"},
                     "items": ([pod("bad", "Running", "CrashLoopBackOff"), pod("done", "Succeeded")]
                               if second else [pod("ok", "Running"), pod("wait", "Pending")]),
                 }
+                if path.path.endswith("/demo/pods"):
+                    payload["items"] = [item for item in payload["items"] if item["metadata"]["name"] != "ok"]
             elif path.path == "/apis/metrics.k8s.io/v1beta1/nodes" and self.metrics_available:
                 payload = {"items": [
                     {"metadata": {"name": "node-a"}, "usage": {"cpu": "250m", "memory": "512Mi"}},
                     {"metadata": {"name": "node-b"}, "usage": {"cpu": "100000000n"}},
                     {"metadata": {"name": "invalid"}, "usage": {"memory": "bad"}},
                 ]}
-            elif path.path == "/api/v1/events":
+            elif path.path in ("/api/v1/events", "/api/v1/namespaces/demo/events"):
                 second = options.get("continue") == ["two"]
                 items = [{
                     "metadata": {"name": f"warning-{i}", "namespace": "demo"},
@@ -65,7 +68,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "reason": "Failed",
                     "eventTime": "2026-01-01T00:00:00.000000Z",
                 } for i in (range(260, 510) if second else range(260))]
-                if second and options.get("fieldSelector") != ["type=Warning"]:
+                if second and path.path == "/api/v1/events" and options.get("fieldSelector") != ["type=Warning"]:
                     items.append({
                         "metadata": {"name": "normal", "namespace": "demo"},
                         "involvedObject": {"kind": "Pod", "name": "ok"},
@@ -120,6 +123,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service._api_client = client.ApiClient(cfg)
             service._core = client.CoreV1Api(service._api_client)
             service._apis = {"core": service._core}
+            service._apps = Mock()
+            service._apps.configure_mock(**{name + ".return_value": Mock(items=[], metadata=Mock(_continue=None))
+                                           for name in ("list_namespaced_deployment", "list_namespaced_replica_set",
+                                                        "list_namespaced_stateful_set")})
             service._custom = client.CustomObjectsApi(service._api_client)
             expected = service._overview_pods(include_namespace_counts=True)
             namespaces = service._cluster_overview_namespaces()
@@ -129,6 +136,23 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
+            with monkeypatch.context() as patch:
+                resource_items = service._resource_items
+                patch.setattr(service, "_resource_items", lambda key, *args, **kwargs:
+                              resource_items(key, *args, **kwargs) if key == "events" else iter(()))
+                with monkeypatch.context() as no_fallback:
+                    def unexpected_fallback(*_args, **_kwargs):
+                        pytest.fail("The Go helper should serve the namespace Overview")
+
+                    no_fallback.setattr(service, "_overview_pods", unexpected_fallback)
+                    no_fallback.setattr(service, "_overview_events", unexpected_fallback)
+                    result = service.overview_workloads("demo")
+                assert result["counts"]["pods"] == 3 and result["counts"]["warnings"] == 510
+                assert [row.name for row in result["lists"]["pending"]] == ["wait"]
+                assert result["events"][0].name == "warning-24"
+                with pytest.raises(client.ApiException) as denied_overview:
+                    service.overview_workloads("denied")
+                assert denied_overview.value.status == 403
             with monkeypatch.context() as patch:
                 def unexpected_python_list(**_kwargs):
                     pytest.fail("The Go helper should serve this list")

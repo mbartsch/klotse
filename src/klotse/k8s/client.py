@@ -2014,20 +2014,21 @@ class KubeService:
         result = (counts, {b: [map_pod(p) for p in pods] for b, pods in problems.items()})
         return (*result, namespace_counts) if include_namespace_counts else result
 
-    def _cluster_overview_pods(self):
+    def _cluster_overview_pods(self, namespace=None):
         backend = self.overview_backend
         if backend is None:
-            return self._overview_pods(include_namespace_counts=True)
+            return self._overview_pods(namespace, include_namespace_counts=True)
         with backend.slots:
             # The existing large-cluster phase shortcut and application proxy keep their Python paths.
             if not backend.executable or self.proxy:
-                return self._overview_pods(include_namespace_counts=True)
+                return self._overview_pods(namespace, include_namespace_counts=True)
             if self.big:
-                counted = self._overview_pods_by_phase()
+                counted = self._overview_pods_by_phase(namespace)
                 if counted is not None:
                     return (*counted, None)
             with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
-                result = backend.summary(self.kubeconfig, self._overview_context, None, self.page_size, self._overview_exec_env)
+                result = backend.summary(self.kubeconfig, self._overview_context, namespace, self.page_size,
+                                         self._overview_exec_env)
                 extra.update(pages=result["pages"], items=result["counts"]["pods"])
             lists = {bucket: [map_pod(pod) for pod in self._deserialize_overview(problems, "V1PodList")]
                      for bucket, problems in result["problems"].items()}
@@ -2063,13 +2064,13 @@ class KubeService:
                 pass
         return [ns.metadata.name for ns in self._iter_list(self._core.list_namespace)]
 
-    def _cluster_overview_events(self):
+    def _cluster_overview_events(self, namespace=None):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-list", "go:overview.events", cluster=self._overview_context):
                     result = backend.events(self.kubeconfig, self._overview_context, self.page_size,
-                                            self._overview_exec_env, self.big)
+                                            self._overview_exec_env, self.big, namespace=namespace)
                 mapper = SPEC_BY_KEY["events"].mapper
                 list_type = "CoreV1EventList" if hasattr(client, "CoreV1EventList") else "V1EventList"
                 recent = [mapper(event) for event in self._deserialize_overview(result["recent"], list_type)]
@@ -2077,7 +2078,7 @@ class KubeService:
                 return recent, result["count"], warnings
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):
                 pass
-        return self._overview_events()
+        return self._overview_events(namespace)
 
     def _cluster_overview_node_usage(self):
         backend = self.overview_backend
@@ -2144,8 +2145,14 @@ class KubeService:
                 "namespace_distribution": namespace_distribution}
 
     def overview_workloads(self, namespace=None):
-        counts, lists = self._overview_pods(namespace)
-        events, warnings, warning_rows = self._overview_events(namespace)
+        if self.overview_backend is not None and self.overview_backend.executable and not self.proxy:
+            try:
+                counts, lists, _ = self._cluster_overview_pods(namespace)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                counts, lists = self._overview_pods(namespace)
+        else:
+            counts, lists = self._overview_pods(namespace)
+        events, warnings, warning_rows = self._cluster_overview_events(namespace)
         lists["warnings"] = warning_rows
         apps = self._apps
         for key, all_fn, ns_fn in (
