@@ -1327,6 +1327,19 @@ class KubeService:
         """Delete an instance of a custom resource; the UID precondition keeps a replacement with the same name from being deleted."""
         if not uid:
             raise ValueError("The UID is missing; refresh the list first")
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:custom.delete", cluster=self._overview_context, wait=wait):
+                    result = backend.delete_custom(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                   group, version, plural, namespaced,
+                                                   namespace if namespaced else None, name, uid)
+                return client.V1Status.from_dict(result) if result else None
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         body = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid))
         if namespaced:
             return self._custom.delete_namespaced_custom_object(group, version, namespace, plural, name, body=body, _request_timeout=15)

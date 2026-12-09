@@ -152,6 +152,13 @@ class OverviewBackend:
         self._request(kubeconfig, context, namespace, 1, exec_env, resource="pod-delete",
                       name=name, force=force, uid=uid)
 
+    def delete_custom(self, kubeconfig, context, exec_env, group, version, plural,
+                      namespaced, namespace, name, uid):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="custom-delete",
+                                 group=group, apiVersion=version, plural=plural, namespaced=namespaced,
+                                 name=name, uid=uid)
+        return response.get("object")
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

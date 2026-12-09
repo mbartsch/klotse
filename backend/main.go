@@ -55,6 +55,7 @@ type request struct {
 	Suspend                         bool
 	UID                             string
 	Force                           bool
+	Namespaced                      bool
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -739,6 +740,15 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Pod delete request"
 			return out
 		}
+	case "custom-delete":
+		if len(validation.IsDNS1123Subdomain(req.Group)) != 0 ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 ||
+			len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 || req.UID == "" ||
+			(req.Namespaced && req.Namespace == "") || (!req.Namespaced && req.Namespace != "") {
+			out.Error = "Invalid custom resource delete request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -924,6 +934,22 @@ func handle(ctx context.Context, req request) response {
 		}
 		if err = client.Pods(req.Namespace).Delete(ctx, req.Name, *options); err != nil {
 			setAPIError(&out, err, "Go could not delete the Pod")
+		}
+		return out
+	}
+	if req.Resource == "custom-delete" {
+		uid := types.UID(req.UID)
+		options := &meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}}
+		path := "/apis/" + req.Group + "/" + req.APIVersion
+		if req.Namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + req.Plural + "/" + req.Name
+		var result []byte
+		if result, err = client.RESTClient().Delete().AbsPath(path).Body(options).Timeout(15 * time.Second).Do(ctx).Raw(); err != nil {
+			setAPIError(&out, err, "Go could not delete the custom resource")
+		} else {
+			out.Object = result
 		}
 		return out
 	}
