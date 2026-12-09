@@ -514,10 +514,20 @@ class KubeService:
         # urllib3 decodes gzip automatically, but does not request it by default.
         api.set_default_header("Accept-Encoding", "gzip")
         core = client.CoreV1Api(api)
-        try:
-            core.get_api_resources(_request_timeout=10)  # fail fast on bad creds/unreachable
-        except MaxRetryError as e:
-            raise ConnectionError(f"Cannot reach the API server at {cfg.host}") from e
+        go_discovered = False
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(context) as wait, timings.timed("connect", "go:api-discovery", cluster=context, wait=wait):
+                    backend.discovery(self.kubeconfig, context, variables or {}, "", "v1")
+                go_discovered = True
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        if not go_discovered:
+            try:
+                core.get_api_resources(_request_timeout=10)  # fail fast on bad creds/unreachable
+            except MaxRetryError as e:
+                raise ConnectionError(f"Cannot reach the API server at {cfg.host}") from e
         try:
             # Discovery can answer without a token on some clusters, so a rejected token would only show on the first list.
             # An access review needs a valid token and no extra rights (every signed-in user may create one), so a 401 here

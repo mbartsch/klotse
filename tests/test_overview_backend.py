@@ -313,10 +313,17 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 }}
             elif path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
                 assert request_body["kind"] == "SelfSubjectAccessReview"
-                assert request_body["spec"]["resourceAttributes"] == {
-                    "namespace": "demo", "verb": "get", "group": "apps", "resource": "deployments", "name": "web",
-                }
-                payload = {"status": {"allowed": True, "reason": "granted", "evaluationError": ""}}
+                attributes = request_body["spec"]["resourceAttributes"]
+                if attributes == {"verb": "list", "resource": "namespaces"}:
+                    payload = {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+                               "spec": request_body["spec"], "status": {"allowed": True}}
+                else:
+                    assert attributes == {
+                        "namespace": "demo", "verb": "get", "group": "apps", "resource": "deployments", "name": "web",
+                    }
+                    payload = {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+                               "spec": request_body["spec"],
+                               "status": {"allowed": True, "reason": "granted", "evaluationError": ""}}
             else:
                 status, payload = 404, {}
                 body = json.dumps(payload).encode()
@@ -343,6 +350,13 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 "contexts": [{"name": "fake", "context": {"cluster": "fake"}}],
                 "clusters": [{"name": "fake", "cluster": {"server": url}}],
             }))
+            probe = KubeService(str(kubeconfig), overview_backend=backend)
+            with monkeypatch.context() as no_python_discovery:
+                no_python_discovery.setattr(client.CoreV1Api, "get_api_resources",
+                                            lambda *_args, **_kwargs: pytest.fail("Connection discovery should use Go"))
+                probe.connect("fake")
+            assert probe.is_connected()
+            probe._api_client.close()
             cfg = client.Configuration()
             cfg.host = url
             service = KubeService(str(kubeconfig))
