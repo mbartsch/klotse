@@ -558,6 +558,15 @@ class KubeService:
 
     @mutating
     def create_namespace(self, body):
+        backend = getattr(self, "overview_backend", None)
+        metadata = body.get("metadata") or {}
+        if backend is not None and backend.executable and not self.proxy and metadata.get("name"):
+            # Do not retry a create after an ambiguous response.
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:namespace.create", cluster=self._overview_context, wait=wait):
+                result = backend.create_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                 "Namespace", None, body)
+            return map_namespace(client.V1Namespace.from_dict(result)) if result is not None else None
         return map_namespace(self._core.create_namespace(body))
 
     @mutating

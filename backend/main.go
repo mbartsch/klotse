@@ -170,6 +170,8 @@ func replacementRoute(kind string) (deleteRoute, bool) {
 
 func createResourceRoute(kind string) (deleteRoute, bool) {
 	switch kind {
+	case "Namespace":
+		return deleteRoute{"", "v1", "namespaces", false}, true
 	case "Pod":
 		return deleteRoute{"", "v1", "pods", true}, true
 	case "Deployment", "StatefulSet", "DaemonSet", "Service", "Ingress", "NetworkPolicy",
@@ -896,7 +898,8 @@ func handle(ctx context.Context, req request) response {
 				GenerateName string `json:"generateName"`
 			} `json:"metadata"`
 		}
-		if !ok || !route.namespaced || len(validation.IsDNS1123Label(req.Namespace)) != 0 ||
+		if !ok || (route.namespaced && len(validation.IsDNS1123Label(req.Namespace)) != 0) ||
+			(!route.namespaced && req.Namespace != "") ||
 			len(req.Manifest) == 0 || json.Unmarshal(req.Manifest, &manifest) != nil ||
 			len(validation.IsDNS1123Subdomain(manifest.Metadata.Name)) != 0 || manifest.Metadata.GenerateName != "" {
 			out.Error = "Invalid resource create request"
@@ -1186,7 +1189,10 @@ func handle(ctx context.Context, req request) response {
 		if route.group == "" {
 			path = "/api/" + route.version
 		}
-		path += "/namespaces/" + req.Namespace + "/" + route.plural
+		if route.namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + route.plural
 		result, createErr := client.RESTClient().Post().AbsPath(path).Body(req.Manifest).
 			Timeout(30 * time.Second).Do(ctx).Raw()
 		if createErr != nil {
