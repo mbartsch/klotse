@@ -58,6 +58,7 @@ type request struct {
 	Namespaced                      bool
 	Patch                           json.RawMessage
 	Manifest                        json.RawMessage
+	PropagationPolicy               string
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -76,6 +77,7 @@ type request struct {
 	PageSize                        int64
 	ExecEnv                         map[string]string
 	Resource                        string
+	Kind                            string
 	AuthorizationMode               string
 	AuthorizationVerb               string
 	AuthorizationGroup              string
@@ -113,6 +115,37 @@ type response struct {
 	Status          int32              `json:"status,omitempty"`
 	WatchType       string             `json:"watchType,omitempty"`
 	ResourceVersion string             `json:"resourceVersion,omitempty"`
+}
+
+type deleteRoute struct {
+	group, version, plural string
+	namespaced             bool
+}
+
+var deletableResources = map[string]deleteRoute{
+	"DaemonSet": {"apps", "v1", "daemonsets", true}, "Deployment": {"apps", "v1", "deployments", true},
+	"ReplicaSet": {"apps", "v1", "replicasets", true}, "StatefulSet": {"apps", "v1", "statefulsets", true},
+	"Job": {"batch", "v1", "jobs", true}, "CronJob": {"batch", "v1", "cronjobs", true},
+	"ConfigMap": {"", "v1", "configmaps", true},
+	"Secret":    {"", "v1", "secrets", true}, "Service": {"", "v1", "services", true},
+	"PersistentVolumeClaim": {"", "v1", "persistentvolumeclaims", true},
+	"PersistentVolume":      {"", "v1", "persistentvolumes", false}, "Event": {"", "v1", "events", true},
+	"ServiceAccount": {"", "v1", "serviceaccounts", true}, "ResourceQuota": {"", "v1", "resourcequotas", true},
+	"LimitRange": {"", "v1", "limitranges", true}, "Ingress": {"networking.k8s.io", "v1", "ingresses", true},
+	"NetworkPolicy":                  {"networking.k8s.io", "v1", "networkpolicies", true},
+	"StorageClass":                   {"storage.k8s.io", "v1", "storageclasses", false},
+	"CustomResourceDefinition":       {"apiextensions.k8s.io", "v1", "customresourcedefinitions", false},
+	"Role":                           {"rbac.authorization.k8s.io", "v1", "roles", true},
+	"RoleBinding":                    {"rbac.authorization.k8s.io", "v1", "rolebindings", true},
+	"ClusterRole":                    {"rbac.authorization.k8s.io", "v1", "clusterroles", false},
+	"ClusterRoleBinding":             {"rbac.authorization.k8s.io", "v1", "clusterrolebindings", false},
+	"HorizontalPodAutoscaler":        {"autoscaling", "v2", "horizontalpodautoscalers", true},
+	"PodDisruptionBudget":            {"policy", "v1", "poddisruptionbudgets", true},
+	"PriorityClass":                  {"scheduling.k8s.io", "v1", "priorityclasses", false},
+	"ValidatingWebhookConfiguration": {"admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", false},
+	"MutatingWebhookConfiguration":   {"admissionregistration.k8s.io", "v1", "mutatingwebhookconfigurations", false},
+	"Endpoints":                      {"", "v1", "endpoints", true}, "EndpointSlice": {"discovery.k8s.io", "v1", "endpointslices", true},
+	"Lease": {"coordination.k8s.io", "v1", "leases", true},
 }
 
 func podBucket(pod *core.Pod) string {
@@ -727,6 +760,12 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Go scale request"
 			return out
 		}
+		switch req.Plural {
+		case "deployments", "replicasets", "statefulsets":
+		default:
+			out.Error = "Unsupported Go scale resource"
+			return out
+		}
 	case "cronjob-suspend":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 {
 			out.Error = "Invalid CronJob suspend request"
@@ -773,10 +812,14 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid custom resource replace request"
 			return out
 		}
-		switch req.Plural {
-		case "deployments", "replicasets", "statefulsets":
-		default:
-			out.Error = "Unsupported Go scale resource"
+	case "resource-delete":
+		route, ok := deletableResources[req.Kind]
+		if !ok || len(validation.IsDNS1123Subdomain(req.Name)) != 0 || req.UID == "" ||
+			(route.namespaced && req.Namespace == "") ||
+			(!route.namespaced && req.Namespace != "") ||
+			(req.PropagationPolicy != "" && req.PropagationPolicy != "Background" &&
+				req.PropagationPolicy != "Foreground" && req.PropagationPolicy != "Orphan") {
+			out.Error = "Invalid resource delete request"
 			return out
 		}
 	case "api-groups", "server-version", "server-metrics":
@@ -999,6 +1042,27 @@ func handle(ctx context.Context, req request) response {
 			setAPIError(&out, replaceErr, "Go could not replace the custom resource")
 		} else {
 			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "resource-delete" {
+		route := deletableResources[req.Kind]
+		path := "/apis/" + route.group + "/" + route.version
+		if route.group == "" {
+			path = "/api/" + route.version
+		}
+		if route.namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + route.plural + "/" + req.Name
+		uid := types.UID(req.UID)
+		options := &meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}}
+		if req.PropagationPolicy != "" {
+			policy := meta.DeletionPropagation(req.PropagationPolicy)
+			options.PropagationPolicy = &policy
+		}
+		if err = client.RESTClient().Delete().AbsPath(path).Body(options).Timeout(15 * time.Second).Do(ctx).Error(); err != nil {
+			setAPIError(&out, err, "Go could not delete the resource")
 		}
 		return out
 	}

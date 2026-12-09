@@ -171,6 +171,10 @@ class OverviewBackend:
                                  name=name, manifest=manifest)
         return response.get("object")
 
+    def delete_resource(self, kubeconfig, context, exec_env, kind, namespace, uid, propagation):
+        self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-delete",
+                      kind=kind, uid=uid, propagationPolicy=propagation)
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

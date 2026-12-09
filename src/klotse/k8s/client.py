@@ -1312,6 +1312,18 @@ class KubeService:
             raise ValueError(f"Deleting {kind} is not supported")
         if not uid:
             raise ValueError(f"{kind} UID is missing; refresh the list first")
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:resource.delete", cluster=self._overview_context, wait=wait):
+                    backend.delete_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                            kind, namespace if namespaced else None, uid, propagation)
+                return
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         api = self._apis[api_key]
         body = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid), propagation_policy=propagation)
         if namespaced:
