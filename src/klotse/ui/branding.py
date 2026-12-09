@@ -55,10 +55,14 @@ def make_splash():
     painter.setPen(palette.windowText().color())
     painter.drawText(QRect(0, 300, canvas.width(), 50), Qt.AlignCenter, f"Klotse {__display_version__}")
     painter.end()
-    splash = QSplashScreen(canvas)
+    # On top and activated: started from a terminal (run.sh, python -m klotse), macOS keeps a new app behind the
+    # terminal until its main window shows, so a plain splash stayed hidden for the whole restore
+    splash = QSplashScreen(canvas, Qt.WindowStaysOnTopHint)
     splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())
     started = monotonic()
     splash.show()
+    splash.raise_()
+    splash.activateWindow()
     # The restore that follows blocks the GUI thread, so the splash must be on screen first: the window manager maps
     # it asynchronously, and a single processEvents() returned before that. Nothing else exists yet that could react.
     deadline = monotonic() + 1.0

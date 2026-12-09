@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 import pytest
 from PySide6.QtGui import QColor, QImage
 
@@ -146,6 +146,7 @@ def test_splash_shows_the_logo_and_the_latest_message(qtbot):
     splash = branding.make_splash()
     qtbot.addWidget(splash)
     assert splash.pixmap().size().toTuple() == (440, 400) and splash.message() == "Starting Klotse…"
+    assert splash.windowFlags() & Qt.WindowStaysOnTopHint  # a terminal-started macOS app is behind the terminal
     branding.splash_message(splash, "Reconnecting a (1/2)…")
     assert splash.message() == "Reconnecting a (1/2)…"
 
