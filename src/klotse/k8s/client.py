@@ -334,8 +334,11 @@ class KubeService:
         while True:
             began = time.perf_counter()
             response = fn(*args, limit=self.page_size, _continue=token, _request_timeout=60, _preload_content=False, **kwargs)
-            data = response.data if getattr(response, "data", None) is not None else response.read()
-            body = json.loads(data)
+            if isinstance(response, dict):
+                body = response
+            else:
+                data = response.data if getattr(response, "data", None) is not None else response.read()
+                body = json.loads(data)
             spent += time.perf_counter() - began
             batch = body.get("items") or []
             pages += 1
@@ -352,18 +355,17 @@ class KubeService:
         mode the namespaces are read `PARALLEL_READS` at a time: one long list costs about 1.3 ms per pod of transfer (22 to 25 s
         for 18,000 pods) and its pages cannot be fetched side by side, but separate namespaces can. Any failure of a namespace
         (no permission to list it, say) falls back to the single list of everything, which is the same data."""
-        api = self._core
         keep = (lambda pod: pod) if full else self._slim_pod
-        single = lambda: [keep(p) for p in self._raw_items(api.list_pod_for_all_namespaces)]
+        single = lambda: [keep(p) for p in self._raw_pod_items(None)]
         if namespace:
-            return [keep(p) for p in self._raw_items(api.list_namespaced_pod, namespace)]
+            return [keep(p) for p in self._raw_pod_items(namespace)]
         try:
-            names = [ns.metadata.name for ns in self._iter_list(api.list_namespace)]
+            names = self._cluster_overview_namespaces()
         except Exception:  # noqa: BLE001 - no right to list namespaces: the list of everything may still be allowed
             return single()
         if len(names) < PARALLEL_MIN_NAMESPACES:
             return single()
-        read = lambda name: [keep(p) for p in self._raw_items(api.list_namespaced_pod, name, log=False)]
+        read = lambda name: [keep(p) for p in self._raw_pod_items(name, log=False)]
         began = time.perf_counter()
         try:
             with ThreadPoolExecutor(max_workers=PARALLEL_READS, thread_name_prefix="pods") as pool:
@@ -375,6 +377,25 @@ class KubeService:
         timings.record("api-list", "raw:parallel list_namespaced_pod", time.perf_counter() - began, namespaces=len(names), items=len(pods),
                        workers=PARALLEL_READS)
         return pods
+
+    def _raw_pod_items(self, namespace, *, log=True):
+        if namespace:
+            reader, args = self._core.list_namespaced_pod, (namespace,)
+        else:
+            reader, args = self._core.list_pod_for_all_namespaces, ()
+
+        def page(**options):
+            backend = self.overview_backend
+            if backend is not None and backend.executable and not self.proxy:
+                try:
+                    with backend.slots:
+                        return backend.pod_page(self.kubeconfig, self._overview_context, namespace, options["limit"],
+                                                self._overview_exec_env, options["_continue"], {})
+                except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                    pass
+            return reader(*args, **options)
+
+        return self._raw_items(page, log=log)
 
     @staticmethod
     def _slim_pod(pod):

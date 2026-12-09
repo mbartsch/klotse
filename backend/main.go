@@ -485,12 +485,20 @@ func handle(ctx context.Context, req request) response {
 		}
 	} else if req.Resource == "pod-page" {
 		resource = "Pod page"
-		page, listErr := client.Pods(req.Namespace).List(ctx, meta.ListOptions{
-			Limit: req.PageSize, Continue: req.Continue, LabelSelector: req.LabelSelector, FieldSelector: req.FieldSelector,
-		})
-		err = listErr
-		if err == nil {
-			out.Object, err = json.Marshal(page)
+		req.APIVersion, req.Plural = "v1", "pods"
+		query := client.RESTClient().Get().AbsPath(resourcePath(req)).
+			Param("limit", strconv.FormatInt(req.PageSize, 10))
+		for key, value := range map[string]string{
+			"continue": req.Continue, "labelSelector": req.LabelSelector, "fieldSelector": req.FieldSelector,
+		} {
+			if value != "" {
+				query.Param(key, value)
+			}
+		}
+		out.Object, err = query.DoRaw(ctx)
+		if err == nil && !json.Valid(out.Object) {
+			out.Object = nil
+			err = errors.New("invalid Pod page JSON")
 		}
 	} else if req.Resource == "pod-log" {
 		resource = "Pod log"

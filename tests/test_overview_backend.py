@@ -206,6 +206,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     pytest.fail("The Go helper should serve both Pod pages")
 
                 patch.setattr(service._core, "list_namespaced_pod", unexpected_pod_page)
+                assert [item["metadata"]["name"] for item in service._raw_pods("demo", full=True)] == [
+                    "wait", "bad", "done",
+                ]
                 patch.setattr(service, "pod_usage", lambda *_: {})
                 from klotse.k8s.client import PodPager
                 pager = PodPager(service, "demo", limit=1, label_selector="app=test", field_selector="spec.nodeName=node-a")
