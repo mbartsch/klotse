@@ -2025,17 +2025,28 @@ class KubeService:
             with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
                 result = backend.summary(self.kubeconfig, self._overview_context, None, self.page_size, self._overview_exec_env)
                 extra.update(pages=result["pages"], items=result["counts"]["pods"])
-            deserialize = self._api_client.deserialize
-            json_response = "content_type" in inspect.signature(deserialize).parameters
-
-            def problem_row(pod):
-                data = json.dumps(pod)
-                decoded = (deserialize(data, "V1Pod", "application/json") if json_response
-                           else deserialize(SimpleNamespace(data=data), "V1Pod"))
-                return map_pod(decoded)
-
-            lists = {bucket: [problem_row(pod) for pod in problems] for bucket, problems in result["problems"].items()}
+            lists = {bucket: [map_pod(pod) for pod in self._deserialize_overview(problems, "V1PodList")]
+                     for bucket, problems in result["problems"].items()}
             return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
+
+    def _deserialize_overview(self, items, list_type):
+        deserialize = self._api_client.deserialize
+        data = json.dumps({"items": items})
+        if "content_type" in inspect.signature(deserialize).parameters:
+            return deserialize(data, list_type, "application/json").items
+        return deserialize(SimpleNamespace(data=data), list_type).items
+
+    def _cluster_overview_nodes(self):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:overview.nodes", cluster=self._overview_context):
+                    nodes = backend.nodes(self.kubeconfig, self._overview_context, self.page_size, self._overview_exec_env)
+                return [map_node(node, include_raw=False) for node in self._deserialize_overview(nodes, "V1NodeList")]
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                # The Python list is also compatible with older Go helper binaries.
+                pass
+        return [map_node(node, include_raw=False) for node in self._iter_list(self._core.list_node)]
 
     def _cluster_overview_namespaces(self):
         backend = self.overview_backend
@@ -2058,7 +2069,7 @@ class KubeService:
                         return fn()
                 return pool.submit(run)
 
-            nodes_f = phase("overview.nodes", lambda: [map_node(n, include_raw=False) for n in self._iter_list(self._core.list_node)])
+            nodes_f = phase("overview.nodes", self._cluster_overview_nodes)
             pods_f = phase("overview.pods", self._cluster_overview_pods)
             events_f = phase("overview.events", self._overview_events)
             spaces_f = phase("overview.namespaces", self._cluster_overview_namespaces)

@@ -48,6 +48,20 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "items": ([pod("bad", "Running", "CrashLoopBackOff"), pod("done", "Succeeded")]
                               if second else [pod("ok", "Running"), pod("wait", "Pending")]),
                 }
+            elif path.path == "/api/v1/nodes":
+                second = options.get("continue") == ["two"]
+                payload = {
+                    "kind": "NodeList", "apiVersion": "v1", "metadata": {} if second else {"continue": "two"},
+                    "items": [{
+                        "metadata": {"name": "node-b" if second else "node-a", "labels": {"topology.kubernetes.io/zone": "zone-a"}},
+                        "spec": {"unschedulable": second},
+                        "status": {
+                            "allocatable": {"cpu": "1500m", "memory": "2Gi", "pods": "110"},
+                            "conditions": [{"type": "Ready", "status": "False" if second else "True"}],
+                            "addresses": [{"type": "InternalIP", "address": "192.0.2.1"}],
+                        },
+                    }],
+                }
             elif path.path == "/api/v1/namespaces":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -81,15 +95,19 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service._core = client.CoreV1Api(service._api_client)
             expected = service._overview_pods(include_namespace_counts=True)
             namespaces = service._cluster_overview_namespaces()
+            nodes = service._cluster_overview_nodes()
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
             with monkeypatch.context() as patch:
                 def unexpected_python_list(**_kwargs):
-                    pytest.fail("The Go helper should list namespaces")
+                    pytest.fail("The Go helper should serve this list")
 
                 patch.setattr(service._core, "list_namespace", unexpected_python_list)
                 assert service._cluster_overview_namespaces() == namespaces == ["demo", "empty"]
+                patch.setattr(service._core, "list_node", unexpected_python_list)
+                assert service._cluster_overview_nodes() == nodes
+                assert [node.name for node in nodes] == ["node-a", "node-b"]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(lambda _: service._cluster_overview_pods(), range(2)))
             for counts, problems, distribution in results:
@@ -103,6 +121,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             assert denied.value.status == 403
             backend.close()
             assert service._cluster_overview_namespaces() == namespaces
+            assert service._cluster_overview_nodes() == nodes
             with pytest.raises(RuntimeError, match="unavailable"):
                 service._cluster_overview_pods()
         finally:

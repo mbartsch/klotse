@@ -16,7 +16,7 @@ KLOTSE_TIMINGS=1 KLOTSE_OVERVIEW_BACKEND=/tmp/klotse-overview-backend ./run.sh
 
 Run the commands separately. Reopen the same contexts and select the same cluster each time. Close the app between runs and copy each run's `timings.log` and any `timings.log.1` before the next run. Both comparison modes allow two simultaneous Overview Pod scans.
 
-Look for `go:overview.pods` and `go:overview.namespaces` entries to confirm which reads used Go. The application-level proxy uses Python for both reads. The big-cluster phase shortcut also uses Python for Pod counts. Keep these settings consistent when comparing runs.
+Look for `go:overview.pods`, `go:overview.namespaces`, and `go:overview.nodes` entries to identify Go reads. Node listing is paginated in Go and uses the existing Python row mapping. Node and namespace lists fall back to Python if the helper cannot complete the read. The application-level proxy uses Python for these reads. The big-cluster phase shortcut also uses Python for Pod counts.
 
 Compare the displayed counts, maximum `gui_lag`, and time to the first usable Overview. The timing log's `rss_bytes` samples the Python process. To measure combined resident memory, sample both processes at the same time and add their RSS values. On macOS or Linux, `ps -axo pid,ppid,rss,command` shows RSS in KiB. Match the backend's parent PID to Klotse.
 

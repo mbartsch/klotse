@@ -45,12 +45,13 @@ type summary struct {
 }
 
 type response struct {
-	Version    int       `json:"version"`
-	ID         int       `json:"id"`
-	Summary    *summary  `json:"summary,omitempty"`
-	Namespaces *[]string `json:"namespaces,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	Status     int32     `json:"status,omitempty"`
+	Version    int          `json:"version"`
+	ID         int          `json:"id"`
+	Summary    *summary     `json:"summary,omitempty"`
+	Namespaces *[]string    `json:"namespaces,omitempty"`
+	Nodes      *[]core.Node `json:"nodes,omitempty"`
+	Error      string       `json:"error,omitempty"`
+	Status     int32        `json:"status,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -119,7 +120,7 @@ func handle(ctx context.Context, req request) response {
 		out.Error = "Invalid Go overview request"
 		return out
 	}
-	if req.Resource != "" && req.Resource != "namespaces" {
+	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" {
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
@@ -167,6 +168,27 @@ func handle(ctx context.Context, req request) response {
 			}
 			if page.Continue == "" {
 				out.Namespaces = &names
+				break
+			}
+			options.Continue = page.Continue
+		}
+	} else if req.Resource == "nodes" {
+		resource = "Nodes"
+		nodes := make([]core.Node, 0)
+		options := meta.ListOptions{Limit: req.PageSize}
+		for {
+			page, listErr := client.Nodes().List(ctx, options)
+			if listErr != nil {
+				err = listErr
+				break
+			}
+			for i := range page.Items {
+				// Overview node rows use typed fields only.
+				page.Items[i].ManagedFields = nil
+			}
+			nodes = append(nodes, page.Items...)
+			if page.Continue == "" {
+				out.Nodes = &nodes
 				break
 			}
 			options.Continue = page.Continue

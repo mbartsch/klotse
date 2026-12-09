@@ -55,6 +55,9 @@ class OverviewBackend:
     def namespaces(self, kubeconfig, context, page_size, exec_env):
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="namespaces")["namespaces"]
 
+    def nodes(self, kubeconfig, context, page_size, exec_env):
+        return self._request(kubeconfig, context, None, page_size, exec_env, resource="nodes")["nodes"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource):
         pending = Future()
         with self._lock:
