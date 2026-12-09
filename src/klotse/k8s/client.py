@@ -1250,6 +1250,20 @@ class KubeService:
         """One OpenAPI v3 document of this cluster (for example `/openapi/v3/apis/apps/v1`) as a dict: the descriptions and field types the API
         server itself serves, for the YAML editor's schema help. Raises when the cluster has no OpenAPI v3 (before Kubernetes 1.24) or the account
         may not read it. Looking only."""
+        parts = path.split("/")
+        if len(parts) == 5 and parts[:4] == ["", "openapi", "v3", "api"]:
+            group, version = "", parts[4]
+        elif len(parts) == 6 and parts[:4] == ["", "openapi", "v3", "apis"] and parts[4]:
+            group, version = parts[4:]
+        else:
+            return json.loads(self._get_text(path, "application/json", 60))
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-read", "go:openapi", cluster=self._overview_context):
+                    return backend.openapi(self.kubeconfig, self._overview_context, self._overview_exec_env, group, version)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
         return json.loads(self._get_text(path, "application/json", 60))
 
     def find_prometheus(self):
@@ -1516,7 +1530,10 @@ class KubeService:
 
     def served_api_versions(self):
         """Every (group, version) the cluster serves, not only the preferred versions (the core group is ("", "v1"))."""
-        groups = client.ApisApi(self._api_client).get_api_versions(_request_timeout=30).groups or []
+        found = self._go_discovery()
+        if found is None:
+            found = client.ApisApi(self._api_client).get_api_versions(_request_timeout=30)
+        groups = found.groups or []
         return [("", "v1")] + [(g.name, v.version) for g in groups for v in g.versions or []]
 
     def trivy_reports(self, key):

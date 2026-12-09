@@ -44,6 +44,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             if path.path == "/api/v1/namespaces/denied/pods":
                 status = 403
                 payload = {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": status}
+            elif path.path in ("/openapi/v3/api/v1", "/openapi/v3/apis/apps/v1"):
+                assert self.headers["Accept"] == "application/json"
+                payload = {"openapi": "3.0.0", "components": {"schemas": {}}}
             elif path.path == "/apis":
                 payload = {"groups": [{
                     "name": "example.test", "versions": [{"groupVersion": "example.test/v1", "version": "v1"}],
@@ -171,6 +174,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.discovery_groups() == [("", "v1"), ("example.test", "v1")]
                 assert service.discovery_resources("example.test", "v1")[0].name == "widgets/status"
                 assert service.discovery_resources("", "v1")[0].namespaced
+                assert ("example.test", "v1") in service.served_api_versions()
+                patch.setattr(service, "_get_text", unexpected_discovery)
+                assert service.openapi_document("/openapi/v3/api/v1")["openapi"] == "3.0.0"
+                assert service.openapi_document("/openapi/v3/apis/apps/v1")["openapi"] == "3.0.0"
             with monkeypatch.context() as patch:
                 def unexpected_pod_read(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve the Pod detail")
@@ -244,6 +251,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            assert service.openapi_document("/openapi/v3/apis/apps/v1")["openapi"] == "3.0.0"
             assert service.read_pod("wait", "demo").name == "wait"
             rows = service.list_resource("configmaps", "demo", label_selector="team=one")
             assert [row.name for row in rows] == ["first", "second"]
