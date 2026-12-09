@@ -78,6 +78,11 @@ class OverviewBackend:
         return self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-get",
                              group=group, apiVersion=version, plural=plural, name=name)["object"]
 
+    def discovery(self, kubeconfig, context, exec_env, group="", version=None):
+        return self._request(kubeconfig, context, None, 1, exec_env,
+                             resource="api-groups" if version is None else "api-resources",
+                             group=group, apiVersion=version or "")["object"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:

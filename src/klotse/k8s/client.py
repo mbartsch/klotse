@@ -806,17 +806,34 @@ class KubeService:
         self._core.delete_namespaced_pod(name, namespace, _request_timeout=15, **options)
 
     # ---- API discovery (for the role editor's pickers) --------------------
+    def _go_discovery(self, group="", version=None):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-read", "go:api-discovery", cluster=self._overview_context):
+                    payload = backend.discovery(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                group, version)
+                return self._deserialize_go_object(payload, "V1APIGroupList" if version is None else "V1APIResourceList")
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
+        return None
+
     def discovery_groups(self):
         """[(group, preferred version)] for the core group and every API group the cluster serves (one call)."""
-        groups = client.ApisApi(self._api_client).get_api_versions(_request_timeout=30).groups or []
+        found = self._go_discovery()
+        if found is None:
+            found = client.ApisApi(self._api_client).get_api_versions(_request_timeout=30)
+        groups = found.groups or []
         return [("", "v1")] + [(g.name, g.preferred_version.version) for g in groups if g.preferred_version]
 
     def discovery_resources(self, group, version):
         """ApiResource entries of one group/version, subresources (`pods/log`) included."""
-        if group:
-            found = self._custom.get_api_resources(group, version, _request_timeout=30)
-        else:
-            found = self._core.get_api_resources(_request_timeout=30)
+        found = self._go_discovery(group, version if group else "v1")
+        if found is None:
+            if group:
+                found = self._custom.get_api_resources(group, version, _request_timeout=30)
+            else:
+                found = self._core.get_api_resources(_request_timeout=30)
         return [ApiResource(group, r.name, r.kind or "", bool(r.namespaced), version) for r in found.resources or []]
 
     @staticmethod

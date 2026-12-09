@@ -311,6 +311,13 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
+	case "api-groups":
+	case "api-resources":
+		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 {
+			out.Error = "Invalid API group or version"
+			return out
+		}
 	case "resource-list", "resource-get":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
@@ -402,6 +409,16 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "api-groups" || req.Resource == "api-resources" {
+		resource = "API discovery"
+		path := "/apis"
+		if req.Resource == "api-resources" {
+			path = "/api/" + req.APIVersion
+			if req.Group != "" {
+				path = "/apis/" + req.Group + "/" + req.APIVersion
+			}
+		}
+		out.Object, err = client.RESTClient().Get().AbsPath(path).Timeout(30 * time.Second).DoRaw(ctx)
 	} else if req.Resource == "resource-get" {
 		resource = "Resource"
 		out.Object, err = client.RESTClient().Get().AbsPath(resourcePath(req) + "/" + req.Name).
