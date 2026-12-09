@@ -96,6 +96,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                         {"name": "pods", "singularName": "pod", "kind": "PodMetrics", "namespaced": True, "verbs": ["get", "list"]},
                         {"name": "nodes", "singularName": "node", "kind": "NodeMetrics", "namespaced": False, "verbs": ["get", "list"]},
                 ]}
+            elif path.path == "/apis/aquasecurity.github.io/v1alpha1/namespaces/demo/vulnerabilityreports/r1":
+                payload = {"report": {"vulnerabilities": [{"vulnerabilityID": "CVE-1", "severity": "HIGH"}]}}
             elif path.path in ("/api/v1", "/apis/example.test/v1"):
                 payload = {"groupVersion": path.path.rsplit("/", 1)[-1],
                            "resources": [{"name": "widgets/status", "singularName": "", "kind": "Widget", "namespaced": True,
@@ -542,6 +544,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert node_sample["node"][1:] == (0.5, 2048.0)
                 assert workload_sample["web-1"][1:] == (0.1, 64.0)
                 assert service.metrics_sample("Pod", "demo", "gone") == {}
+                assert service.trivy_report("vulnerabilities", "demo", "r1") == {
+                    "report": {"vulnerabilities": [{"vulnerabilityID": "CVE-1", "severity": "HIGH"}]}}
                 service.big = True
                 assert service._cluster_overview_events()[0][0].name == "warning-24"
                 service.big = False

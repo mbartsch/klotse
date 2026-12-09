@@ -1847,6 +1847,17 @@ class KubeService:
 
     def trivy_report(self, key, namespace, name):
         """One report in full (its vulnerabilities, checks or secrets), as the dict the operator wrote."""
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-read", "go:trivy.report", cluster=self._overview_context, wait=wait):
+                    return backend.resource(self.kubeconfig, self._overview_context, namespace, self._overview_exec_env,
+                                            trivy.GROUP, trivy.VERSION, trivy.KINDS[key][0], name)
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         return self._custom.get_namespaced_custom_object(trivy.GROUP, trivy.VERSION, namespace, trivy.KINDS[key][0], name, _request_timeout=60)
 
     def preflight_data(self):
