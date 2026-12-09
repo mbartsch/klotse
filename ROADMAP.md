@@ -119,7 +119,7 @@ Also not implemented and **no issue filed yet**; effort and value are estimates.
 | 50 | Big-cluster mode (**done**): clusters with 50+ nodes or 1,500+ pods are marked and read more lightly (Warning events only on the Overview, 2,000-item pages, parallel Health/Capacity/metrics reads, heavy lists reload at most every 30 s) | Medium | |
 | 49 | Timing log (debug option, **done**): `timings.log` breaks down load and result delivery time, and samples GUI lag, process CPU and resident memory | Small | |
 | 874 | Restore saved cluster tabs without starting reads before connection, with timings for workspace construction | Small | |
-| 870 | Go is the source-launch default on `go-port` for full Overview Pod scans, namespace and node lists, and event summaries | Medium | [Build and compare](backend/README.md) |
+| 870 | Go is the source-launch default on `go-port` for full Overview Pod scans, namespace and node lists, event summaries, and optional node metrics | Medium | [Build and compare](backend/README.md) |
 | 52 | Plugin metric sources in Usage history (plugin API 13: `MetricSource`, `metrics()`; **core extension point done**, offline tests only; no bundled plugin uses it yet) | Large | #432 |
 | 53 | AWS CloudWatch metrics for EC2 nodes, attached EBS volumes and ENIs, on the item 52 extension point | Large | #800 |
 

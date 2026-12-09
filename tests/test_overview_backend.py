@@ -31,6 +31,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
         }
 
     class API(BaseHTTPRequestHandler):
+        metrics_available = True
+
         def log_message(self, *_):
             pass
 
@@ -48,6 +50,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "items": ([pod("bad", "Running", "CrashLoopBackOff"), pod("done", "Succeeded")]
                               if second else [pod("ok", "Running"), pod("wait", "Pending")]),
                 }
+            elif path.path == "/apis/metrics.k8s.io/v1beta1/nodes" and self.metrics_available:
+                payload = {"items": [
+                    {"metadata": {"name": "node-a"}, "usage": {"cpu": "250m", "memory": "512Mi"}},
+                    {"metadata": {"name": "node-b"}, "usage": {"cpu": "100000000n"}},
+                    {"metadata": {"name": "invalid"}, "usage": {"memory": "bad"}},
+                ]}
             elif path.path == "/api/v1/events":
                 second = options.get("continue") == ["two"]
                 items = [{
@@ -112,9 +120,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service._api_client = client.ApiClient(cfg)
             service._core = client.CoreV1Api(service._api_client)
             service._apis = {"core": service._core}
+            service._custom = client.CustomObjectsApi(service._api_client)
             expected = service._overview_pods(include_namespace_counts=True)
             namespaces = service._cluster_overview_namespaces()
             nodes = service._cluster_overview_nodes()
+            usage = service.node_usage()
             recent, warning_count, warnings = service._overview_events()
             service.overview_backend = backend
             service._overview_context = "fake"
@@ -128,6 +138,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_node", unexpected_python_list)
                 assert service._cluster_overview_nodes() == nodes
                 assert [node.name for node in nodes] == ["node-a", "node-b"]
+                patch.setattr(service, "node_usage", unexpected_python_list)
+                assert service._cluster_overview_node_usage() == usage == {"node-a": (0.25, 0.5), "node-b": (0.1, 0.0)}
+                API.metrics_available = False
+                assert service._cluster_overview_node_usage() == {}
+                API.metrics_available = True
                 patch.setattr(service._core, "list_event_for_all_namespaces", unexpected_python_list)
                 go_recent, go_count, go_warnings = service._cluster_overview_events()
                 assert go_count == warning_count == 510
@@ -153,6 +168,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             backend.close()
             assert service._cluster_overview_namespaces() == namespaces
             assert service._cluster_overview_nodes() == nodes
+            assert service._cluster_overview_node_usage() == usage
             assert service._cluster_overview_events()[1] == warning_count
             with pytest.raises(RuntimeError, match="unavailable"):
                 service._cluster_overview_pods()

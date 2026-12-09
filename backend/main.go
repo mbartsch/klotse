@@ -48,14 +48,15 @@ type summary struct {
 }
 
 type response struct {
-	Version    int           `json:"version"`
-	ID         int           `json:"id"`
-	Summary    *summary      `json:"summary,omitempty"`
-	Namespaces *[]string     `json:"namespaces,omitempty"`
-	Nodes      *[]core.Node  `json:"nodes,omitempty"`
-	Events     *eventSummary `json:"events,omitempty"`
-	Error      string        `json:"error,omitempty"`
-	Status     int32         `json:"status,omitempty"`
+	Version    int             `json:"version"`
+	ID         int             `json:"id"`
+	Summary    *summary        `json:"summary,omitempty"`
+	Namespaces *[]string       `json:"namespaces,omitempty"`
+	Nodes      *[]core.Node    `json:"nodes,omitempty"`
+	Events     *eventSummary   `json:"events,omitempty"`
+	Metrics    json.RawMessage `json:"metrics,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Status     int32           `json:"status,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -209,7 +210,7 @@ func handle(ctx context.Context, req request) response {
 		out.Error = "Invalid Go overview request"
 		return out
 	}
-	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" && req.Resource != "events" {
+	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" && req.Resource != "events" && req.Resource != "node-metrics" {
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
@@ -285,6 +286,10 @@ func handle(ctx context.Context, req request) response {
 	} else if req.Resource == "events" {
 		resource = "Events"
 		out.Events, err = summarizeEvents(ctx, client.Events(req.Namespace), req)
+	} else if req.Resource == "node-metrics" {
+		resource = "Node metrics"
+		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
+			Timeout(10 * time.Second).DoRaw(ctx)
 	} else {
 		out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
 	}

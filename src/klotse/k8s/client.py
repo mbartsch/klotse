@@ -1420,8 +1420,12 @@ class KubeService:
     def node_usage(self, label_selector=None):
         """{node name: (cores, GiB)} currently in use. Usage is optional: a malformed sample is left out rather than failing
         the list it belongs to (#653)."""
+        return self._node_usage_from_metrics(self._metrics("nodes", label_selector=label_selector))
+
+    @staticmethod
+    def _node_usage_from_metrics(items):
         usage = {}
-        for i in self._metrics("nodes", label_selector=label_selector):
+        for i in items:
             try:
                 usage[i["metadata"]["name"]] = (float(parse_quantity(i["usage"].get("cpu", 0))),
                                                 float(parse_quantity(i["usage"].get("memory", 0))) / 2**30)
@@ -2075,6 +2079,21 @@ class KubeService:
                 pass
         return self._overview_events()
 
+    def _cluster_overview_node_usage(self):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:overview.metrics", cluster=self._overview_context):
+                    page = backend.node_metrics(self.kubeconfig, self._overview_context, self.page_size,
+                                                self._overview_exec_env)
+                return self._node_usage_from_metrics(page.get("items") or [])
+            except ApiException as error:
+                if error.status in (403, 404):
+                    return {}
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+                pass
+        return self.node_usage()
+
     def overview_cluster(self):
         # The five reads are independent and each is mostly waiting for the API server, so they run side by side: on a large
         # cluster (about 100 nodes, 2,700 pods) the one-after-another version took three times as long as `kubectl get pods -A`.
@@ -2089,7 +2108,7 @@ class KubeService:
             pods_f = phase("overview.pods", self._cluster_overview_pods)
             events_f = phase("overview.events", self._cluster_overview_events)
             spaces_f = phase("overview.namespaces", self._cluster_overview_namespaces)
-            usage_f = phase("overview.metrics", self.node_usage)
+            usage_f = phase("overview.metrics", self._cluster_overview_node_usage)
             nodes = nodes_f.result()
             counts, lists, namespace_counts = pods_f.result()
             events, warnings, warning_rows = events_f.result()

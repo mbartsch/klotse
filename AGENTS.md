@@ -22,7 +22,7 @@ Preferences > General owns the persisted application font family and point-size 
 
 - Klotse is a native Kubernetes desktop manager: Python + PySide6/Qt Widgets, the Kubernetes Python client and `kubectl`. No web frontend, database or server.
 - Package `klotse`, Python `>=3.10`, setuptools `src/` layout. The version is one line in `src/klotse/_version.py` and changes only in a release PR (see Packaging).
-- Continue the Go migration on `go-port`. Its source launchers default to Go for full Overview Pod scans, paginated namespace and node lists, and event summaries. Set `KLOTSE_OVERVIEW_BACKEND=python` for the Python baseline. See [build and comparison steps](backend/README.md) before changing or measuring it.
+- Continue the Go migration on `go-port`. Its source launchers default to Go for full Overview Pod scans, paginated namespace and node lists, event summaries, and optional node metrics. Set `KLOTSE_OVERVIEW_BACKEND=python` for the Python baseline. See [build and comparison steps](backend/README.md) before changing or measuring it.
 - Runtime deps: `PySide6-Essentials>=6.6`, `PySide6-WebEngine>=6.6` (embedded terminal; about 300 MB, accepted by the owner), `kubernetes>=29`, `PyYAML>=6`, `pywinpty>=2.0.1` on Windows, `PySocks>=1.7` (SOCKS proxies for the Kubernetes client), `psutil>=5.9` (resident memory for debug timing). Dev deps add `pytest`, `pytest-qt`. Keep `pyproject.toml` and `requirements.txt` consistent.
 - Work lands on `master` through squash-merged PRs (`mbartsch/klotse`). Branch from an up-to-date `master`; never commit to `master`. Use `gh` for PRs.
 - Preserve uncommitted work in the tree; do not reset or discard it, and do not assume it is committed or pushed.

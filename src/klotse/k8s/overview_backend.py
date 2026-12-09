@@ -62,6 +62,9 @@ class OverviewBackend:
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]
 
+    def node_metrics(self, kubeconfig, context, page_size, exec_env):
+        return self._request(kubeconfig, context, None, page_size, exec_env, resource="node-metrics")["metrics"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False):
         pending = Future()
         with self._lock:
