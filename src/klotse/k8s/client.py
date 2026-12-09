@@ -954,20 +954,12 @@ class KubeService:
         """The Helm releases of a namespace (or all), one row each with its newest revision, from the labels of their storage
         Secrets only: the Secrets are requested as PartialObjectMetadataList, so no release data (values, manifests) is
         transferred. Needs permission to list secrets."""
-        accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
-        fn, args = ((self._core.list_namespaced_secret, (namespace,)) if namespace else (self._core.list_secret_for_all_namespaces, ()))
-        items, token = [], None
-        while True:
-            reply = fn(*args, label_selector=helm.LABEL_SELECTOR, limit=500, _continue=token, _request_timeout=30,
-                       _preload_content=False, _headers={"Accept": accept})
-            page = json.loads(reply.data)
-            for item in page.get("items") or []:
-                meta = item.get("metadata") or {}
-                items.append({"name": meta.get("name"), "namespace": meta.get("namespace", ""), "labels": meta.get("labels") or {},
-                              "creationTimestamp": meta.get("creationTimestamp", "")})
-            token = (page.get("metadata") or {}).get("continue")
-            if not token:
-                return [map_helm_release(row) for row in helm.release_rows(items)]
+        items = []
+        for item in self._secret_metadata(namespace, helm.LABEL_SELECTOR):
+            meta = item.get("metadata") or {}
+            items.append({"name": meta.get("name"), "namespace": meta.get("namespace", ""), "labels": meta.get("labels") or {},
+                          "creationTimestamp": meta.get("creationTimestamp", "")})
+        return [map_helm_release(row) for row in helm.release_rows(items)]
 
     def _search_metadata_page(self, api, infix, namespace, token, options):
         backend = self.overview_backend

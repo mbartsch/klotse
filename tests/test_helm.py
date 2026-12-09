@@ -138,6 +138,7 @@ def test_the_list_asks_for_metadata_only_and_pages_through_every_namespace():
         return SimpleNamespace(data=pages.pop(0))
 
     svc = object.__new__(KubeService)
+    svc.overview_backend = None
     svc._core = SimpleNamespace(list_secret_for_all_namespaces=listing)
     rows = svc.list_helm_releases()
     assert [(r.namespace, r.name, r.revision, r.status) for r in rows] == [("dev", "api", 1, "failed"), ("shop", "web", 2, "deployed")]
@@ -145,8 +146,27 @@ def test_the_list_asks_for_metadata_only_and_pages_through_every_namespace():
     assert "PartialObjectMetadataList" in seen[0]["_headers"]["Accept"] and seen[1]["_continue"] == "c1"
 
 
+def test_the_list_uses_the_go_metadata_reader_when_available(monkeypatch):
+    svc = object.__new__(KubeService)
+    svc.overview_backend = SimpleNamespace(executable=True)
+    svc.proxy = False
+    svc._overview_context = "shop"
+    seen = []
+
+    def go_metadata(plural, namespace, label_selector, field_selector, **kwargs):
+        seen.append((plural, namespace, label_selector, field_selector, kwargs))
+        return [{"metadata": {"name": "sh.helm.release.v1.web.v2", "namespace": "shop",
+                              "labels": {"owner": "helm", "name": "web", "version": "2", "status": "deployed"}}}]
+
+    monkeypatch.setattr(svc, "_go_metadata_list", go_metadata)
+    rows = svc.list_helm_releases("shop")
+    assert [(row.namespace, row.name, row.revision, row.status) for row in rows] == [("shop", "web", 2, "deployed")]
+    assert seen == [("secrets", "shop", "owner=helm", None, {})]
+
+
 def test_one_namespace_uses_the_namespaced_call():
     svc = object.__new__(KubeService)
+    svc.overview_backend = None
     svc._core = SimpleNamespace(list_namespaced_secret=lambda ns, **kw: SimpleNamespace(data=labels_page(("web", 1, "deployed", ns))),
                                 list_secret_for_all_namespaces=lambda **kw: pytest.fail("not all namespaces"))
     assert [r.namespace for r in svc.list_helm_releases("shop")] == ["shop"]

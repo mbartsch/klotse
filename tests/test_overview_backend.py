@@ -177,6 +177,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             elif path.path == "/api/v1/serviceaccounts":
                 assert "PartialObjectMetadataList" in self.headers["Accept"]
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "robot", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/secrets" and options.get("labelSelector") == ["owner=helm"]:
+                assert "PartialObjectMetadataList" in self.headers["Accept"]
+                payload = {"metadata": {}, "items": [{"metadata": {
+                    "name": "sh.helm.release.v1.web.v2", "namespace": "demo",
+                    "labels": {"owner": "helm", "name": "web", "version": "2", "status": "deployed"},
+                }}]}
             elif path.path == "/api/v1/namespaces/demo/secrets" and "as=Table" in self.headers["Accept"]:
                 assert options["includeObject"] == ["Metadata"]
                 payload = {"kind": "Table", "columnDefinitions": [{"name": "Type"}, {"name": "Data"}],
@@ -457,7 +463,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     service.overview_workloads("denied")
                 assert denied_overview.value.status == 403
             with monkeypatch.context() as patch:
-                def unexpected_python_list(**_kwargs):
+                def unexpected_python_list(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve this list")
 
                 patch.setattr(service._core, "list_namespace", unexpected_python_list)
@@ -480,6 +486,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert [row.name for row in go_warnings] == [row.name for row in warnings]
                 assert len(go_warnings) == 500 and go_warnings[0].name == "warning-499"
                 assert go_warnings[0].raw["involvedObject"]["name"] == "wait"
+                patch.setattr(service._core, "list_namespaced_secret", unexpected_python_list)
+                releases = service.list_helm_releases("demo")
+                assert [(row.name, row.revision, row.status) for row in releases] == [("web", 2, "deployed")]
                 service.big = True
                 assert service._cluster_overview_events()[0][0].name == "warning-24"
                 service.big = False
