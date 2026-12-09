@@ -754,7 +754,8 @@ class KubeService:
     def trigger_cronjob(self, name, namespace):
         """Run a CronJob once now. Returns the new Job's name."""
         batch = self._apis["batch"]
-        cronjob = _raw(batch.read_namespaced_cron_job(name, namespace))
+        cronjob = _raw(self._read_typed_object("batch", "cronjobs", "CronJob", name, namespace,
+                                              batch.read_namespaced_cron_job, timeout=None))
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d%H%M%S")
         body = self.manual_job_body(cronjob, stamp)
         batch.create_namespaced_job(namespace, body)
@@ -780,7 +781,8 @@ class KubeService:
         new revision. A ReplicaSet the Deployment does not own is refused."""
         deployment = _raw(self._read_typed_object("apps", "deployments", "Deployment", name, namespace,
                                                  self._apps.read_namespaced_deployment, timeout=None))
-        replica_set = _raw(self._apps.read_namespaced_replica_set(replica_set_name, namespace))
+        replica_set = _raw(self._read_typed_object("apps", "replicasets", "ReplicaSet", replica_set_name, namespace,
+                                                  self._apps.read_namespaced_replica_set, timeout=None))
         if not rollout.owned_by(replica_set, deployment):
             raise ValueError(f"ReplicaSet {replica_set_name} does not belong to Deployment {name}.")
         template = rollout.rollback_template(replica_set)
