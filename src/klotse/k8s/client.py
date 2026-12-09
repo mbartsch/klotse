@@ -746,7 +746,8 @@ class KubeService:
     def deployment_history(self, namespace, name):
         """The revisions of a Deployment, newest first (see k8s.rollout.history): its ReplicaSets, found through the
         Deployment's selector and kept only if it owns them."""
-        deployment = _raw(self._apps.read_namespaced_deployment(name, namespace))
+        deployment = _raw(self._read_typed_object("apps", "deployments", "Deployment", name, namespace,
+                                                 self._apps.read_namespaced_deployment, timeout=None))
         selector = rollout.match_selector(((deployment.get("spec") or {}).get("selector") or {}).get("matchLabels"))
         sets = [_raw(rs) for rs in self._iter_list(self._apps.list_namespaced_replica_set, namespace, label_selector=selector)]
         return rollout.history(deployment, sets)
@@ -756,7 +757,8 @@ class KubeService:
         """`kubectl rollout undo --to-revision`: put the pod template of one of the Deployment's own ReplicaSets back on the
         Deployment (a JSON patch replacing /spec/template, as kubectl does), which starts a normal rollout and becomes a
         new revision. A ReplicaSet the Deployment does not own is refused."""
-        deployment = _raw(self._apps.read_namespaced_deployment(name, namespace))
+        deployment = _raw(self._read_typed_object("apps", "deployments", "Deployment", name, namespace,
+                                                 self._apps.read_namespaced_deployment, timeout=None))
         replica_set = _raw(self._apps.read_namespaced_replica_set(replica_set_name, namespace))
         if not rollout.owned_by(replica_set, deployment):
             raise ValueError(f"ReplicaSet {replica_set_name} does not belong to Deployment {name}.")
@@ -1419,7 +1421,8 @@ class KubeService:
         if kind == "Pod":
             pods = [name]
         elif kind == "Node":
-            addresses = self._core.read_node(name, _request_timeout=15).status.addresses or []
+            node = self._read_typed_object("", "nodes", "Node", name, None, self._core.read_node)
+            addresses = node.status.addresses or []
             nodes = [name] + [a.address for a in addresses if a.type == "InternalIP"]
             label = None
         else:
@@ -2165,7 +2168,7 @@ class KubeService:
                      for bucket, problems in result["problems"].items()}
             return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
 
-    def _read_typed_object(self, group, plural, kind, name, namespace, reader):
+    def _read_typed_object(self, group, plural, kind, name, namespace, reader, *, timeout=15):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
@@ -2175,7 +2178,10 @@ class KubeService:
                 return self._deserialize_go_object(item, "V1" + kind)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
                 pass
-        return reader(name, namespace, _request_timeout=15)
+        args = (name,) if namespace is None else (name, namespace)
+        if timeout is None:
+            return reader(*args)
+        return reader(*args, _request_timeout=timeout)
 
     def _deserialize_overview(self, items, list_type):
         return self._deserialize_go_object({"items": items}, list_type).items

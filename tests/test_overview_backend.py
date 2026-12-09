@@ -133,6 +133,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
                            "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/nodes/node-a":
+                payload = {"metadata": {"name": "node-a"},
+                           "status": {"addresses": [{"type": "InternalIP", "address": "192.0.2.1"}]}}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -248,6 +251,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.read_pod_log("demo", "wait", "app", 2, True, limit_bytes=4) == (
                     "abc\ufffd\n[later bytes cut: the server exceeded the log limit]\n"
                 )
+                patch.setattr(service._core, "read_node", unexpected_pod_read)
+                node = service._read_typed_object("", "nodes", "Node", "node-a", None, service._core.read_node)
+                assert node.status.addresses[0].address == "192.0.2.1"
             with monkeypatch.context() as patch:
                 def unexpected_custom_list(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve the custom resource list")
@@ -315,6 +321,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            node = service._read_typed_object("", "nodes", "Node", "node-a", None, service._core.read_node)
+            assert node.status.addresses[0].address == "192.0.2.1"
             assert service.openapi_document("/openapi/v3/apis/apps/v1")["openapi"] == "3.0.0"
             assert service.read_pod("wait", "demo").name == "wait"
             rows = service.list_resource("configmaps", "demo", label_selector="team=one")
