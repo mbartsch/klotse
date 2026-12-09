@@ -771,7 +771,10 @@ class KubeService:
         deployment = _raw(self._read_typed_object("apps", "deployments", "Deployment", name, namespace,
                                                  self._apps.read_namespaced_deployment, timeout=None))
         selector = rollout.match_selector(((deployment.get("spec") or {}).get("selector") or {}).get("matchLabels"))
-        sets = [_raw(rs) for rs in self._iter_list(self._apps.list_namespaced_replica_set, namespace, label_selector=selector)]
+        items = self._go_typed_list("apps", "v1", "replicasets", "V1ReplicaSetList", namespace, {"label_selector": selector})
+        if items is None:
+            items = self._iter_list(self._apps.list_namespaced_replica_set, namespace, label_selector=selector)
+        sets = [_raw(rs) for rs in items]
         return rollout.history(deployment, sets)
 
     @mutating
@@ -887,6 +890,9 @@ class KubeService:
 
     def list_service_account_names(self):
         """[(namespace, name)] of every service account, for the binding editor's picker (names only, paged)."""
+        items = self._go_metadata_list("serviceaccounts", None, None, None)
+        if items is not None:
+            return [(item["metadata"].get("namespace") or "", item["metadata"]["name"]) for item in items]
         return [(a.metadata.namespace or "", a.metadata.name)
                 for a in self._iter_list(self._core.list_service_account_for_all_namespaces)]
 
