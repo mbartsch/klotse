@@ -1331,6 +1331,20 @@ class KubeService:
     def replace_custom(self, group, version, plural, namespaced, namespace, name, body):
         """Replace an instance with the edited manifest. The manifest carries the resourceVersion it was read with, so an
         object changed by someone else meanwhile is refused (409) instead of overwritten."""
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:custom.replace", cluster=self._overview_context, wait=wait):
+                    result = backend.replace_custom(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                    group, version, plural, namespaced,
+                                                    namespace if namespaced else None, name, body)
+                if result is not None:
+                    return result
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         if namespaced:
             return self._custom.replace_namespaced_custom_object(group, version, namespace, plural, name, body)
         return self._custom.replace_cluster_custom_object(group, version, plural, name, body)

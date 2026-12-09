@@ -57,6 +57,7 @@ type request struct {
 	Force                           bool
 	Namespaced                      bool
 	Patch                           json.RawMessage
+	Manifest                        json.RawMessage
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -757,6 +758,21 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid Secret patch request"
 			return out
 		}
+	case "custom-replace":
+		var manifest struct {
+			Metadata struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		}
+		if len(validation.IsDNS1123Subdomain(req.Group)) != 0 ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 ||
+			len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+			(req.Namespaced && req.Namespace == "") || (!req.Namespaced && req.Namespace != "") ||
+			len(req.Manifest) == 0 || json.Unmarshal(req.Manifest, &manifest) != nil || manifest.Metadata.ResourceVersion == "" {
+			out.Error = "Invalid custom resource replace request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -968,6 +984,21 @@ func handle(ctx context.Context, req request) response {
 			setAPIError(&out, patchErr, "Go could not patch the Secret")
 		} else if out.Object, err = json.Marshal(result); err != nil {
 			out.Error = "Go could not encode the patched Secret"
+		}
+		return out
+	}
+	if req.Resource == "custom-replace" {
+		path := "/apis/" + req.Group + "/" + req.APIVersion
+		if req.Namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + req.Plural + "/" + req.Name
+		result, replaceErr := client.RESTClient().Put().AbsPath(path).Body(req.Manifest).
+			Timeout(15 * time.Second).Do(ctx).Raw()
+		if replaceErr != nil {
+			setAPIError(&out, replaceErr, "Go could not replace the custom resource")
+		} else {
+			out.Object = result
 		}
 		return out
 	}
