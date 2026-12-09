@@ -1095,6 +1095,12 @@ class KubeService:
                     if kind == "Pod":
                         return [_raw(i) for i in itertools.islice(service._pod_items(namespace, **options),
                                                                    related.SCAN_LIMIT + 1)]
+                    spec = SPEC_BY_KIND.get(kind)
+                    if spec is not None:
+                        return [_raw(i) for i in itertools.islice(
+                            service._resource_items(spec.key, namespace, max_items=related.SCAN_LIMIT + 1, **options),
+                            related.SCAN_LIMIT + 1,
+                        )]
                     if not namespaced:
                         fn, args = getattr(api, f"list_{snake}"), ()
                     elif namespace:
@@ -2095,20 +2101,21 @@ class KubeService:
         rows.sort(key=lambda r: r.ts, reverse=True)
         return rows[:self.EVENTS_SHOWN]
 
-    def _go_typed_list(self, group, version, plural, model, namespace, options):
+    def _go_typed_list(self, group, version, plural, model, namespace, options, *, max_items=0):
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-list", "go:list." + plural, cluster=self._overview_context):
                     items = backend.resources(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                               self._overview_exec_env, group, version, plural,
-                                              options.get("label_selector"), options.get("field_selector"))
+                                              options.get("label_selector"), options.get("field_selector"),
+                                              max_items=max_items)
                 return self._deserialize_overview(items, model)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
                 pass
         return None
 
-    def _resource_items(self, key, namespace=None, **options):
+    def _resource_items(self, key, namespace=None, *, max_items=0, **options):
         spec = SPEC_BY_KEY[key]
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy and key != "secrets":
@@ -2127,7 +2134,7 @@ class KubeService:
                     list_type = "CoreV1EventList"
                 plural = "customresourcedefinitions" if key == "crds" else key
                 items = self._go_typed_list(group, version, plural, list_type,
-                                            namespace if spec.namespaced else None, options)
+                                            namespace if spec.namespaced else None, options, max_items=max_items)
                 if items is not None:
                     return iter(items)
         api = self._apis[spec.api]

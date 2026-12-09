@@ -306,6 +306,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
                 rows = service.list_resource("configmaps", "demo", label_selector="team=one")
                 assert [row.name for row in rows] == ["first", "second"]
+                items = service._resource_items("configmaps", "demo", label_selector="team=one", max_items=1)
+                assert [item.metadata.name for item in items] == ["first"]
             with monkeypatch.context() as patch:
                 resource_items = service._resource_items
                 patch.setattr(service, "_resource_items", lambda key, *args, **kwargs:

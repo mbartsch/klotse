@@ -30,6 +30,7 @@ const (
 )
 
 type request struct {
+	MaxItems                        int
 	MetadataOnly                    bool
 	Continue                        string
 	Container                       string
@@ -317,6 +318,10 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 			}
 		} else {
 			items = append(items, page.Items...)
+		}
+		if req.MaxItems > 0 && len(items) >= req.MaxItems {
+			items = items[:req.MaxItems]
+			return &items, nil
 		}
 		next = page.Metadata.Continue
 		if next == "" {
