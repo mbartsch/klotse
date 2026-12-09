@@ -94,7 +94,7 @@ def main(argv=None):
     app.aboutToQuit.connect(win.shutdown)
     win.show()
     if backend is not None:
-        message = ("Go Overview reads enabled: cluster and namespace Pods and events, namespaces, nodes, node metrics."
+        message = ("Go Overview reads enabled: Pods, events, namespaces, nodes, node metrics, workload counts."
                    if backend.executable else "Overview reads use Python.")
         if sys.stderr is not None:
             print(message, file=sys.stderr)

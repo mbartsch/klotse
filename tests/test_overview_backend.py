@@ -77,6 +77,9 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     })
                 payload = {"kind": "EventList", "apiVersion": "v1",
                            "metadata": {} if second else {"continue": "two"}, "items": items}
+            elif path.path.startswith(("/apis/apps/v1/namespaces/demo/", "/apis/batch/v1/namespaces/demo/")):
+                second = options.get("continue") == ["two"]
+                payload = {"metadata": {} if second else {"continue": "two"}, "items": [{}] if second else [{}, {}]}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -148,6 +151,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     no_fallback.setattr(service, "_overview_events", unexpected_fallback)
                     result = service.overview_workloads("demo")
                 assert result["counts"]["pods"] == 3 and result["counts"]["warnings"] == 510
+                assert {result["counts"][key] for key in ("deployments", "replicasets", "statefulsets",
+                                                         "daemonsets", "jobs", "cronjobs")} == {3}
                 assert [row.name for row in result["lists"]["pending"]] == ["wait"]
                 assert result["events"][0].name == "warning-24"
                 with pytest.raises(client.ApiException) as denied_overview:

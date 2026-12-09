@@ -57,7 +57,7 @@ def test_png_is_preferred_and_a_corrupt_file_is_ignored(qtbot, assets):
 @pytest.mark.parametrize(("backend", "message"), [
     (None, None),
     ("python", "Overview reads use Python."),
-    ("go-helper", "Go Overview reads enabled: cluster and namespace Pods and events, namespaces, nodes, node metrics."),
+    ("go-helper", "Go Overview reads enabled: Pods, events, namespaces, nodes, node metrics, workload counts."),
 ])
 def test_startup_sets_the_icon_and_shows_no_splash(qtbot, monkeypatch, tmp_path, capsys, backend, message):
     import klotse.__main__ as entry

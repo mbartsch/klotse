@@ -2154,6 +2154,20 @@ class KubeService:
             counts, lists = self._overview_pods(namespace)
         events, warnings, warning_rows = self._cluster_overview_events(namespace)
         lists["warnings"] = warning_rows
+        counts.update(self._overview_workload_counts(namespace))
+        counts["warnings"] = warnings
+        return {"counts": counts, "events": events, "lists": lists}
+
+    def _overview_workload_counts(self, namespace):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:overview.workloads", cluster=self._overview_context):
+                    return backend.workloads(self.kubeconfig, self._overview_context, namespace, self.page_size,
+                                             self._overview_exec_env)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
+        counts = {}
         apps = self._apps
         for key, all_fn, ns_fn in (
             ("deployments", apps.list_deployment_for_all_namespaces, apps.list_namespaced_deployment),
@@ -2164,8 +2178,7 @@ class KubeService:
             counts[key] = sum(1 for _ in items)
         for key in ("daemonsets", "jobs", "cronjobs"):
             counts[key] = sum(1 for _ in self._resource_items(key, namespace))
-        counts["warnings"] = warnings
-        return {"counts": counts, "events": events, "lists": lists}
+        return counts
 
     def scale_status(self, kind, name, namespace):
         """Snapshot used by the scale monitor: replica counts, per-pod state with failure reasons, warnings."""

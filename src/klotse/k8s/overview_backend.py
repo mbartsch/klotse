@@ -65,6 +65,9 @@ class OverviewBackend:
     def node_metrics(self, kubeconfig, context, page_size, exec_env):
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="node-metrics")["metrics"]
 
+    def workloads(self, kubeconfig, context, namespace, page_size, exec_env):
+        return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="workloads")["workloads"]
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False):
         pending = Future()
         with self._lock:

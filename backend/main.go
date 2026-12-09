@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	clientapi "k8s.io/client-go/tools/clientcmd/api"
@@ -55,6 +57,7 @@ type response struct {
 	Nodes      *[]core.Node    `json:"nodes,omitempty"`
 	Events     *eventSummary   `json:"events,omitempty"`
 	Metrics    json.RawMessage `json:"metrics,omitempty"`
+	Workloads  map[string]int  `json:"workloads,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	Status     int32           `json:"status,omitempty"`
 }
@@ -204,13 +207,59 @@ func summarizeEvents(ctx context.Context, events coreclient.EventInterface, req 
 	return &eventSummary{Recent: recent.newest(), Warnings: warnings.newest(), Count: count}, nil
 }
 
+func workloadCounts(ctx context.Context, client *coreclient.CoreV1Client, req request) (map[string]int, error) {
+	counts := make(map[string]int, 6)
+	for _, spec := range [][2]string{
+		{"apps", "deployments"}, {"apps", "replicasets"}, {"apps", "statefulsets"}, {"apps", "daemonsets"},
+		{"batch", "jobs"}, {"batch", "cronjobs"},
+	} {
+		path := "/apis/" + spec[0] + "/v1"
+		if req.Namespace != "" {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + spec[1]
+		count := 0
+		next := ""
+		for {
+			query := client.RESTClient().Get().AbsPath(path).Param("limit", strconv.FormatInt(req.PageSize, 10))
+			if next != "" {
+				query.Param("continue", next)
+			}
+			data, err := query.DoRaw(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var page struct {
+				Metadata meta.ListMeta     `json:"metadata"`
+				Items    []json.RawMessage `json:"items"`
+			}
+			if err := json.Unmarshal(data, &page); err != nil {
+				return nil, err
+			}
+			count += len(page.Items)
+			next = page.Metadata.Continue
+			if next == "" {
+				break
+			}
+		}
+		counts[spec[1]] = count
+	}
+	return counts, nil
+}
+
 func handle(ctx context.Context, req request) response {
 	out := response{Version: protocol, ID: req.ID}
 	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
 		out.Error = "Invalid Go overview request"
 		return out
 	}
-	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" && req.Resource != "events" && req.Resource != "node-metrics" {
+	if req.Namespace != "" && len(validation.IsDNS1123Label(req.Namespace)) != 0 {
+		out.Error = "Invalid namespace for Go Overview"
+		return out
+	}
+	switch req.Resource {
+	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
+	default:
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
@@ -290,6 +339,9 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "workloads" {
+		resource = "Workloads"
+		out.Workloads, err = workloadCounts(ctx, client, req)
 	} else {
 		out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
 	}

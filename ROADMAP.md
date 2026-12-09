@@ -120,6 +120,8 @@ Also not implemented and **no issue filed yet**; effort and value are estimates.
 | 49 | Timing log (debug option, **done**): `timings.log` breaks down load and result delivery time, and samples GUI lag, process CPU and resident memory | Small | |
 | 874 | Restore saved cluster tabs without starting reads before connection, with timings for workspace construction | Small | |
 | 870 | Go is the source-launch default on `go-port` for full Overview Pod scans, namespace and node lists, event summaries, and optional node metrics | Medium | [Build and compare](backend/README.md) |
+
+Continue the Go migration in read-first order. The Overview also uses Go for workload counts. Remaining read areas include resource lists and details, watches and logs, discovery and schema, metrics history, and plugin data sources. Migrate writes after the read paths have parity coverage.
 | 52 | Plugin metric sources in Usage history (plugin API 13: `MetricSource`, `metrics()`; **core extension point done**, offline tests only; no bundled plugin uses it yet) | Large | #432 |
 | 53 | AWS CloudWatch metrics for EC2 nodes, attached EBS volumes and ENIs, on the item 52 extension point | Large | #800 |
 
