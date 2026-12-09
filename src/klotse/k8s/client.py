@@ -809,7 +809,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-read", "go:api-discovery", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-read", "go:api-discovery", cluster=self._overview_context, wait=wait):
                     payload = backend.discovery(self.kubeconfig, self._overview_context, self._overview_exec_env,
                                                 group, version)
                 return self._deserialize_go_object(payload, "V1APIGroupList" if version is None else "V1APIResourceList")
@@ -1237,7 +1237,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:metrics." + plural, cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:metrics." + plural, cluster=self._overview_context, wait=wait):
                     return backend.resources(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                              self._overview_exec_env, "metrics.k8s.io", "v1beta1", plural,
                                              label_selector, None)
@@ -1271,7 +1271,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-read", "go:openapi", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-read", "go:openapi", cluster=self._overview_context, wait=wait):
                     return backend.openapi(self.kubeconfig, self._overview_context, self._overview_exec_env, group, version)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):
                 pass
@@ -1497,7 +1497,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:pods.page", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:pods.page", cluster=self._overview_context, wait=wait):
                     page = backend.pod_page(self.kubeconfig, self._overview_context, namespace, limit,
                                             self._overview_exec_env, token, options)
                 return self._deserialize_go_object(page, "V1PodList")
@@ -1722,7 +1722,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-read", "go:metrics.pod", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-read", "go:metrics.pod", cluster=self._overview_context, wait=wait):
                     return backend.resource(self.kubeconfig, self._overview_context, namespace, self._overview_exec_env,
                                             "metrics.k8s.io", "v1beta1", "pods", name)
             except ApiException as error:
@@ -1748,7 +1748,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy and type(tail) is int:
             try:
-                with backend.slots, timings.timed("api-read", "go:pod-log", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-read", "go:pod-log", cluster=self._overview_context, wait=wait):
                     data = backend.pod_log(self.kubeconfig, self._overview_context, self._overview_exec_env,
                                            namespace, pod, container, tail, previous, limit_bytes)
                 return self._pod_log_text(data, limit_bytes)
@@ -2014,7 +2014,7 @@ class KubeService:
             }.get(spec.api)
             if group is not None:
                 try:
-                    with backend.slots, timings.timed("api-list", "go:list." + key, cluster=self._overview_context):
+                    with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:list." + key, cluster=self._overview_context, wait=wait):
                         items = backend.resources(
                             self.kubeconfig, self._overview_context, namespace if spec.namespaced else None,
                             self.page_size, self._overview_exec_env, group,
@@ -2044,7 +2044,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:custom-resources", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:custom-resources", cluster=self._overview_context, wait=wait):
                     items = backend.resources(
                         self.kubeconfig, self._overview_context, namespace if namespaced else None, 500,
                         self._overview_exec_env, group, version, plural, label_selector, field_selector,
@@ -2154,7 +2154,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is None:
             return self._overview_pods(namespace, include_namespace_counts=True)
-        with backend.slots:
+        with backend.slot(self._overview_context) as wait:
             # The existing large-cluster phase shortcut and application proxy keep their Python paths.
             if not backend.executable or self.proxy:
                 return self._overview_pods(namespace, include_namespace_counts=True)
@@ -2162,7 +2162,7 @@ class KubeService:
                 counted = self._overview_pods_by_phase(namespace)
                 if counted is not None:
                     return (*counted, None)
-            with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context) as extra:
+            with timings.timed("api-list", "go:overview.pods", cluster=self._overview_context, wait=wait) as extra:
                 result = backend.summary(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                          self._overview_exec_env)
                 extra.update(pages=result["pages"], items=result["counts"]["pods"])
@@ -2174,7 +2174,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-read", "go:get." + plural, cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-read", "go:get." + plural, cluster=self._overview_context, wait=wait):
                     item = backend.resource(self.kubeconfig, self._overview_context, namespace,
                                             self._overview_exec_env, group, "v1", plural, name)
                 return self._deserialize_go_object(item, "V1" + kind)
@@ -2196,7 +2196,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:overview.nodes", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:overview.nodes", cluster=self._overview_context, wait=wait):
                     nodes = backend.nodes(self.kubeconfig, self._overview_context, self.page_size, self._overview_exec_env)
                 return [map_node(node, include_raw=False) for node in self._deserialize_overview(nodes, "V1NodeList")]
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):
@@ -2208,7 +2208,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:overview.namespaces", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:overview.namespaces", cluster=self._overview_context, wait=wait):
                     return backend.namespaces(self.kubeconfig, self._overview_context, self.page_size, self._overview_exec_env)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):
                 # The Python list is also compatible with older Go helper binaries.
@@ -2219,7 +2219,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:overview.events", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:overview.events", cluster=self._overview_context, wait=wait):
                     result = backend.events(self.kubeconfig, self._overview_context, self.page_size,
                                             self._overview_exec_env, self.big, namespace=namespace)
                 mapper = SPEC_BY_KEY["events"].mapper
@@ -2235,7 +2235,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:overview.metrics", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:overview.metrics", cluster=self._overview_context, wait=wait):
                     page = backend.node_metrics(self.kubeconfig, self._overview_context, self.page_size,
                                                 self._overview_exec_env)
                 return self._node_usage_from_metrics(page.get("items") or [])
@@ -2313,7 +2313,7 @@ class KubeService:
         backend = self.overview_backend
         if backend is not None and backend.executable and not self.proxy:
             try:
-                with backend.slots, timings.timed("api-list", "go:overview.workloads", cluster=self._overview_context):
+                with backend.slot(self._overview_context) as wait, timings.timed("api-list", "go:overview.workloads", cluster=self._overview_context, wait=wait):
                     return backend.workloads(self.kubeconfig, self._overview_context, namespace, self.page_size,
                                              self._overview_exec_env)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError):

@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	protocol    = 1
-	maxProblems = 500
-	maxResponse = 32 << 20
+	protocol      = 1
+	maxProblems   = 500
+	maxResponse   = 32 << 20
+	maxConcurrent = 8 // requests run at once for all clusters; overview_backend.TOTAL must match
 )
 
 type request struct {
@@ -508,7 +509,7 @@ func serve(input io.Reader, output io.Writer) {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	var write sync.Mutex
-	slots := make(chan struct{}, 2)
+	slots := make(chan struct{}, maxConcurrent)
 	for scanner.Scan() {
 		var req request
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {

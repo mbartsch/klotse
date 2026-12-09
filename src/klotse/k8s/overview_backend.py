@@ -1,8 +1,10 @@
 """Opt-in local process for Overview reads, shared by every cluster."""
 
 import base64
+import contextlib
 import json
 import subprocess
+import time
 from concurrent.futures import Future
 from itertools import count
 from threading import Lock, Semaphore, Thread
@@ -10,16 +12,30 @@ from threading import Lock, Semaphore, Thread
 from kubernetes.client.exceptions import ApiException
 
 
+PER_CLUSTER = 2  # requests one cluster may have in the Go child at once
+TOTAL = 8  # requests all clusters together may have there; backend/main.go maxConcurrent must match
+
+
 class OverviewBackend:
     def __init__(self, executable=None):
         self.executable = executable
-        self.slots = Semaphore(2)
+        self.slots = Semaphore(TOTAL)
+        self._cluster_slots = {}
         self._lock = Lock()
         self._write_lock = Lock()
         self._pending = {}
         self._ids = count(1)
         self._process = None
         self._closed = False
+
+    @contextlib.contextmanager
+    def slot(self, context):
+        """Hold one of this cluster's request slots and one shared one; yields the seconds spent waiting, rounded for the timing log."""
+        began = time.perf_counter()
+        with self._lock:
+            cluster = self._cluster_slots.setdefault(context, Semaphore(PER_CLUSTER))
+        with cluster, self.slots:  # always cluster first, so two waiters cannot hold each other's slot
+            yield round(time.perf_counter() - began, 3)
 
     def _start(self):
         process = subprocess.Popen(  # nosec B603 - opt-in local developer executable, no shell
