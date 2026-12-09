@@ -57,6 +57,7 @@ type summary struct {
 }
 
 type response struct {
+	Text       *string            `json:"text,omitempty"`
 	Log        *[]byte            `json:"log,omitempty"`
 	Version    int                `json:"version"`
 	ID         int                `json:"id"`
@@ -347,6 +348,26 @@ func podLog(ctx context.Context, client *coreclient.CoreV1Client, req request) (
 	return &data, err
 }
 
+func serverMetrics(ctx context.Context, client *coreclient.CoreV1Client) (*string, error) {
+	const maxBytes = 8 << 20
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	stream, err := client.RESTClient().Get().AbsPath("/metrics").SetHeader("Accept", "*/*").Stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(io.LimitReader(stream, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("API server metrics exceed the Go response limit")
+	}
+	body := string(data)
+	return &body, nil
+}
+
 func handle(ctx context.Context, req request) response {
 	out := response{Version: protocol, ID: req.ID}
 	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
@@ -359,7 +380,7 @@ func handle(ctx context.Context, req request) response {
 	}
 	switch req.Resource {
 	case "", "namespaces", "nodes", "events", "node-metrics", "workloads":
-	case "api-groups", "server-version":
+	case "api-groups", "server-version", "server-metrics":
 	case "pod-log":
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
 			req.TailLines < 0 || req.LimitBytes < 0 || req.LimitBytes > maxPodLogBytes {
@@ -464,6 +485,9 @@ func handle(ctx context.Context, req request) response {
 		resource = "Node metrics"
 		out.Metrics, err = client.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").
 			Timeout(10 * time.Second).DoRaw(ctx)
+	} else if req.Resource == "server-metrics" {
+		resource = "API server metrics"
+		out.Text, err = serverMetrics(ctx, client)
 	} else if req.Resource == "server-version" {
 		resource = "Server version"
 		out.Object, err = client.RESTClient().Get().AbsPath("/version").

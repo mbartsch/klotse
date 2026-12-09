@@ -42,6 +42,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             path = urlsplit(self.path)
             options = parse_qs(path.query)
             status = 200
+            if path.path == "/metrics":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"# server metrics\n")
+                return
             if path.path == "/api/v1/namespaces/demo/pods/wait/log":
                 assert options["container"] == ["app"] and options["tailLines"] == ["2"]
                 assert options["previous"] == ["true"] and options["limitBytes"] == ["4"]
@@ -243,6 +249,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert service.discovery_resources("", "v1")[0].namespaced
                 assert ("example.test", "v1") in service.served_api_versions()
                 patch.setattr(service, "_get_text", unexpected_discovery)
+                assert service._server_metrics() == "# server metrics\n"
                 assert service.openapi_document("/openapi/v3/api/v1")["openapi"] == "3.0.0"
                 assert service.openapi_document("/openapi/v3/apis/apps/v1")["openapi"] == "3.0.0"
             with monkeypatch.context() as patch:
@@ -340,6 +347,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 backend.summary(str(kubeconfig), "fake", "denied", 500, {})
             assert denied.value.status == 403
             backend.close()
+            assert service._server_metrics() == "# server metrics\n"
             node = service._read_typed_object("", "nodes", "Node", "node-a", None, service._core.read_node)
             assert node.status.addresses[0].address == "192.0.2.1"
             assert service.openapi_document("/openapi/v3/apis/apps/v1")["openapi"] == "3.0.0"

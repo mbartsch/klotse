@@ -85,6 +85,9 @@ class OverviewBackend:
                              resource="api-groups" if version is None else "api-resources",
                              group=group, apiVersion=version or "")["object"]
 
+    def server_metrics(self, kubeconfig, context, exec_env):
+        return self._request(kubeconfig, context, None, 1, exec_env, resource="server-metrics")["text"]
+
     def server_version(self, kubeconfig, context, exec_env):
         return self._request(kubeconfig, context, None, 1, exec_env, resource="server-version")["object"]["gitVersion"]
 
