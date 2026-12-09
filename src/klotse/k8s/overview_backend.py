@@ -70,10 +70,11 @@ class OverviewBackend:
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="workloads")["workloads"]
 
     def resources(self, kubeconfig, context, namespace, page_size, exec_env, group, version, plural,
-                  label_selector, field_selector):
+                  label_selector, field_selector, *, metadata_only=False):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-list",
                              group=group, apiVersion=version, plural=plural,
-                             labelSelector=label_selector or "", fieldSelector=field_selector or "")["items"]
+                             labelSelector=label_selector or "", fieldSelector=field_selector or "",
+                             metadataOnly=metadata_only)["items"]
 
     def resource(self, kubeconfig, context, namespace, exec_env, group, version, plural, name):
         return self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-get",

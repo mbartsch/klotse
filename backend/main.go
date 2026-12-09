@@ -30,6 +30,7 @@ const (
 )
 
 type request struct {
+	MetadataOnly                    bool
 	Continue                        string
 	Container                       string
 	TailLines, LimitBytes           int64
@@ -274,6 +275,9 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 	next := ""
 	for {
 		query := client.RESTClient().Get().AbsPath(path).Param("limit", strconv.FormatInt(req.PageSize, 10))
+		if req.MetadataOnly {
+			query.SetHeader("Accept", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1")
+		}
 		for key, value := range map[string]string{
 			"continue": next, "labelSelector": req.LabelSelector, "fieldSelector": req.FieldSelector,
 		} {
@@ -296,7 +300,23 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 		if err := json.Unmarshal(data, &page); err != nil {
 			return nil, err
 		}
-		items = append(items, page.Items...)
+		if req.MetadataOnly {
+			for _, item := range page.Items {
+				var metadata struct {
+					Metadata json.RawMessage `json:"metadata"`
+				}
+				if err := json.Unmarshal(item, &metadata); err != nil {
+					return nil, err
+				}
+				cleaned, err := json.Marshal(metadata)
+				if err != nil {
+					return nil, err
+				}
+				items = append(items, cleaned)
+			}
+		} else {
+			items = append(items, page.Items...)
+		}
 		next = page.Metadata.Continue
 		if next == "" {
 			return &items, nil
@@ -356,7 +376,7 @@ func handle(ctx context.Context, req request) response {
 	case "resource-list", "resource-get":
 		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
 			len(validation.IsDNS1123Label(req.APIVersion)) != 0 || len(validation.IsDNS1123Label(req.Plural)) != 0 ||
-			(req.Group == "" && req.Plural == "secrets") {
+			(req.Group == "" && req.Plural == "secrets" && !(req.Resource == "resource-list" && req.MetadataOnly)) {
 			out.Error = "Invalid resource for Go list"
 			return out
 		}

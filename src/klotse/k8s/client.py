@@ -1089,6 +1089,9 @@ class KubeService:
         """[(key, value)] of the labels on the pods of a namespace, for the selector boxes (metadata only, paged)."""
         accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
         pairs, token = set(), None
+        items = self._go_metadata_list("pods", namespace, None, None)
+        if items is not None:
+            return sorted({pair for item in items for pair in ((item.get("metadata") or {}).get("labels") or {}).items()})
         while True:
             reply = self._core.list_namespaced_pod(namespace, limit=500, _continue=token, _request_timeout=30,
                                                    _preload_content=False, _headers={"Accept": accept})
@@ -1102,9 +1105,11 @@ class KubeService:
     def list_ingress_class_names(self):
         """[(name, is_default)] of the cluster's IngressClasses, for the Ingress editor's class box."""
         flag = "ingressclass.kubernetes.io/is-default-class"
-        found = self._apis["net"].list_ingress_class(_request_timeout=30)
+        items = self._go_typed_list("networking.k8s.io", "v1", "ingressclasses", "V1IngressClassList", None, {})
+        if items is None:
+            items = self._apis["net"].list_ingress_class(_request_timeout=30).items
         return [(c.metadata.name, ((c.metadata.annotations or {}).get(flag) == "true"))
-                for c in found.items or []]
+                for c in items or []]
 
     @mutating
     def delete_resource(self, kind, name, namespace, uid, propagation=None):
@@ -1946,9 +1951,24 @@ class KubeService:
 
     SECRET_METADATA_ACCEPT = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 
+    def _go_metadata_list(self, plural, namespace, label_selector, field_selector):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:metadata." + plural, cluster=self._overview_context):
+                    return backend.resources(self.kubeconfig, self._overview_context, namespace, 500,
+                                             self._overview_exec_env, "", "v1", plural, label_selector, field_selector,
+                                             metadata_only=True)
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
+        return None
+
     def _secret_metadata(self, namespace, label_selector=None, field_selector=None):
         """The Secrets' metadata (names, labels, annotations, owners, creation time) as plain dicts: requested as
         PartialObjectMetadataList, so no Secret data or type is transferred. Paged like the other lists."""
+        items = self._go_metadata_list("secrets", namespace, label_selector, field_selector)
+        if items is not None:
+            return items
         core = self._core
         fn, args = ((core.list_namespaced_secret, (namespace,)) if namespace else (core.list_secret_for_all_namespaces, ()))
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}

@@ -128,6 +128,10 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 second = options.get("continue") == ["two"]
                 payload = {"metadata": {} if second else {"continue": "two"},
                            "items": [{"metadata": {"name": "second" if second else "first", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/secrets":
+                assert self.headers["Accept"] == "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
+                payload = {"metadata": {}, "items": [{"metadata": {"name": "sample", "namespace": "demo"},
+                                                       "data": {"example": "c3ludGhldGlj"}}]}
             elif path.path == "/api/v1/namespaces/demo/services":
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "web", "namespace": "demo"}}]}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
@@ -267,6 +271,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_namespaced_config_map", unexpected_custom_list)
                 patch.setattr(service._core, "list_namespaced_service", unexpected_custom_list)
                 assert service.list_service_names("demo") == ["web"]
+                patch.setattr(service._core, "list_namespaced_secret", unexpected_custom_list)
+                assert service._secret_metadata("demo") == [{"metadata": {"name": "sample", "namespace": "demo"}}]
                 rows = service.list_resource("configmaps", "demo", label_selector="team=one")
                 assert [row.name for row in rows] == ["first", "second"]
             with monkeypatch.context() as patch:
