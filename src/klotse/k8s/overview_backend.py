@@ -159,6 +159,11 @@ class OverviewBackend:
                                  name=name, uid=uid)
         return response.get("object")
 
+    def patch_secret(self, kubeconfig, context, exec_env, namespace, name, patch):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="secret-patch",
+                                 name=name, patch=patch)
+        return response.get("object")
+
     def events(self, kubeconfig, context, page_size, exec_env, warnings_only, *, namespace=None):
         return self._request(kubeconfig, context, namespace, page_size, exec_env, resource="events",
                              warnings_only=warnings_only)["events"]

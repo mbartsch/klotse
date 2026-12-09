@@ -56,6 +56,7 @@ type request struct {
 	UID                             string
 	Force                           bool
 	Namespaced                      bool
+	Patch                           json.RawMessage
 	PrometheusMode                  string
 	PrometheusPath                  string
 	PrometheusOrigin                string
@@ -749,6 +750,13 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid custom resource delete request"
 			return out
 		}
+	case "secret-patch":
+		var patch map[string]json.RawMessage
+		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+			len(req.Patch) == 0 || json.Unmarshal(req.Patch, &patch) != nil || patch == nil {
+			out.Error = "Invalid Secret patch request"
+			return out
+		}
 		switch req.Plural {
 		case "deployments", "replicasets", "statefulsets":
 		default:
@@ -950,6 +958,16 @@ func handle(ctx context.Context, req request) response {
 			setAPIError(&out, err, "Go could not delete the custom resource")
 		} else {
 			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "secret-patch" {
+		result, patchErr := client.Secrets(req.Namespace).Patch(ctx, req.Name, types.MergePatchType,
+			req.Patch, meta.PatchOptions{})
+		if patchErr != nil {
+			setAPIError(&out, patchErr, "Go could not patch the Secret")
+		} else if out.Object, err = json.Marshal(result); err != nil {
+			out.Error = "Go could not encode the patched Secret"
 		}
 		return out
 	}

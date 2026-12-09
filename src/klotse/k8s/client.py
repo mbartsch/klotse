@@ -593,6 +593,19 @@ class KubeService:
     def patch_secret(self, namespace, name, patch):
         """Change a Secret with a merge patch that holds only what changed (a key set to None is removed). The values that
         were not touched are never sent back."""
+        backend = getattr(self, "overview_backend", None)
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slot(self._overview_context) as wait, timings.timed(
+                        "api-write", "go:secret.patch", cluster=self._overview_context, wait=wait):
+                    result = backend.patch_secret(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                                  namespace, name, patch)
+                if result is not None:
+                    return SPEC_BY_KIND["Secret"].mapper(client.V1Secret.from_dict(result))
+            except ApiException:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                pass
         return SPEC_BY_KIND["Secret"].mapper(self._core.patch_namespaced_secret(name, namespace, patch))
 
     @mutating
