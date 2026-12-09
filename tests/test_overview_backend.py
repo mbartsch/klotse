@@ -48,6 +48,24 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                     "items": ([pod("bad", "Running", "CrashLoopBackOff"), pod("done", "Succeeded")]
                               if second else [pod("ok", "Running"), pod("wait", "Pending")]),
                 }
+            elif path.path == "/api/v1/events":
+                second = options.get("continue") == ["two"]
+                items = [{
+                    "metadata": {"name": f"warning-{i}", "namespace": "demo"},
+                    "involvedObject": {"kind": "Pod", "name": "wait"},
+                    "type": "Warning",
+                    "reason": "Failed",
+                    "eventTime": "2026-01-01T00:00:00.000000Z",
+                } for i in (range(260, 510) if second else range(260))]
+                if second and options.get("fieldSelector") != ["type=Warning"]:
+                    items.append({
+                        "metadata": {"name": "normal", "namespace": "demo"},
+                        "involvedObject": {"kind": "Pod", "name": "ok"},
+                        "type": "Normal",
+                        "lastTimestamp": "2026-01-02T00:00:00Z",
+                    })
+                payload = {"kind": "EventList", "apiVersion": "v1",
+                           "metadata": {} if second else {"continue": "two"}, "items": items}
             elif path.path == "/api/v1/nodes":
                 second = options.get("continue") == ["two"]
                 payload = {
@@ -93,9 +111,11 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             service = KubeService(str(kubeconfig))
             service._api_client = client.ApiClient(cfg)
             service._core = client.CoreV1Api(service._api_client)
+            service._apis = {"core": service._core}
             expected = service._overview_pods(include_namespace_counts=True)
             namespaces = service._cluster_overview_namespaces()
             nodes = service._cluster_overview_nodes()
+            recent, warning_count, warnings = service._overview_events()
             service.overview_backend = backend
             service._overview_context = "fake"
             service._overview_exec_env = {}
@@ -108,6 +128,17 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 patch.setattr(service._core, "list_node", unexpected_python_list)
                 assert service._cluster_overview_nodes() == nodes
                 assert [node.name for node in nodes] == ["node-a", "node-b"]
+                patch.setattr(service._core, "list_event_for_all_namespaces", unexpected_python_list)
+                go_recent, go_count, go_warnings = service._cluster_overview_events()
+                assert go_count == warning_count == 510
+                assert [row.name for row in go_recent] == [row.name for row in recent]
+                assert len(go_recent) == 25 and go_recent[0].name == "normal"
+                assert [row.name for row in go_warnings] == [row.name for row in warnings]
+                assert len(go_warnings) == 500 and go_warnings[0].name == "warning-499"
+                assert go_warnings[0].raw["involvedObject"]["name"] == "wait"
+                service.big = True
+                assert service._cluster_overview_events()[0][0].name == "warning-24"
+                service.big = False
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(lambda _: service._cluster_overview_pods(), range(2)))
             for counts, problems, distribution in results:
@@ -122,6 +153,7 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
             backend.close()
             assert service._cluster_overview_namespaces() == namespaces
             assert service._cluster_overview_nodes() == nodes
+            assert service._cluster_overview_events()[1] == warning_count
             with pytest.raises(RuntimeError, match="unavailable"):
                 service._cluster_overview_pods()
         finally:

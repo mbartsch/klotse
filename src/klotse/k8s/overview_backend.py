@@ -58,7 +58,11 @@ class OverviewBackend:
     def nodes(self, kubeconfig, context, page_size, exec_env):
         return self._request(kubeconfig, context, None, page_size, exec_env, resource="nodes")["nodes"]
 
-    def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource):
+    def events(self, kubeconfig, context, page_size, exec_env, warnings_only):
+        return self._request(kubeconfig, context, None, page_size, exec_env, resource="events",
+                             warnings_only=warnings_only)["events"]
+
+    def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False):
         pending = Future()
         with self._lock:
             if self._closed:
@@ -69,6 +73,7 @@ class OverviewBackend:
                 "version": 1, "id": request_id, "kubeconfig": kubeconfig or "", "context": context,
                 "namespace": namespace or "", "pageSize": page_size, "execEnv": exec_env,
                 "resource": resource,
+                "warningsOnly": warnings_only,
             }).encode() + b"\n"
             if len(request) >= 1 << 20:
                 raise ValueError("The Go overview request exceeds its size limit")

@@ -2059,6 +2059,22 @@ class KubeService:
                 pass
         return [ns.metadata.name for ns in self._iter_list(self._core.list_namespace)]
 
+    def _cluster_overview_events(self):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            try:
+                with backend.slots, timings.timed("api-list", "go:overview.events", cluster=self._overview_context):
+                    result = backend.events(self.kubeconfig, self._overview_context, self.page_size,
+                                            self._overview_exec_env, self.big)
+                mapper = SPEC_BY_KEY["events"].mapper
+                list_type = "CoreV1EventList" if hasattr(client, "CoreV1EventList") else "V1EventList"
+                recent = [mapper(event) for event in self._deserialize_overview(result["recent"], list_type)]
+                warnings = [mapper(event, lazy=True) for event in self._deserialize_overview(result["warnings"], list_type)]
+                return recent, result["count"], warnings
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
+        return self._overview_events()
+
     def overview_cluster(self):
         # The five reads are independent and each is mostly waiting for the API server, so they run side by side: on a large
         # cluster (about 100 nodes, 2,700 pods) the one-after-another version took three times as long as `kubectl get pods -A`.
@@ -2071,7 +2087,7 @@ class KubeService:
 
             nodes_f = phase("overview.nodes", self._cluster_overview_nodes)
             pods_f = phase("overview.pods", self._cluster_overview_pods)
-            events_f = phase("overview.events", self._overview_events)
+            events_f = phase("overview.events", self._cluster_overview_events)
             spaces_f = phase("overview.namespaces", self._cluster_overview_namespaces)
             usage_f = phase("overview.metrics", self.node_usage)
             nodes = nodes_f.result()

@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"container/heap"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,14 +28,15 @@ const (
 )
 
 type request struct {
-	Version    int
-	ID         int
-	Kubeconfig string
-	Context    string
-	Namespace  string
-	PageSize   int64
-	ExecEnv    map[string]string
-	Resource   string
+	Version      int
+	ID           int
+	Kubeconfig   string
+	Context      string
+	Namespace    string
+	PageSize     int64
+	ExecEnv      map[string]string
+	Resource     string
+	WarningsOnly bool
 }
 
 type summary struct {
@@ -45,13 +48,14 @@ type summary struct {
 }
 
 type response struct {
-	Version    int          `json:"version"`
-	ID         int          `json:"id"`
-	Summary    *summary     `json:"summary,omitempty"`
-	Namespaces *[]string    `json:"namespaces,omitempty"`
-	Nodes      *[]core.Node `json:"nodes,omitempty"`
-	Error      string       `json:"error,omitempty"`
-	Status     int32        `json:"status,omitempty"`
+	Version    int           `json:"version"`
+	ID         int           `json:"id"`
+	Summary    *summary      `json:"summary,omitempty"`
+	Namespaces *[]string     `json:"namespaces,omitempty"`
+	Nodes      *[]core.Node  `json:"nodes,omitempty"`
+	Events     *eventSummary `json:"events,omitempty"`
+	Error      string        `json:"error,omitempty"`
+	Status     int32         `json:"status,omitempty"`
 }
 
 func podBucket(pod *core.Pod) string {
@@ -114,13 +118,98 @@ func summarize(ctx context.Context, pods coreclient.PodInterface, pageSize int64
 	}
 }
 
+type eventSummary struct {
+	Recent   []core.Event `json:"recent"`
+	Warnings []core.Event `json:"warnings"`
+	Count    int          `json:"count"`
+}
+
+type rankedEvent struct {
+	event     core.Event
+	timestamp time.Time
+	sequence  int
+}
+
+type eventHeap []rankedEvent
+
+func (h eventHeap) Len() int      { return len(h) }
+func (h eventHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h eventHeap) Less(i, j int) bool {
+	if h[i].timestamp.Equal(h[j].timestamp) {
+		return h[i].sequence < h[j].sequence
+	}
+	return h[i].timestamp.Before(h[j].timestamp)
+}
+func (h *eventHeap) Push(value any) { *h = append(*h, value.(rankedEvent)) }
+func (h *eventHeap) Pop() any {
+	last := len(*h) - 1
+	value := (*h)[last]
+	(*h)[last] = rankedEvent{}
+	*h = (*h)[:last]
+	return value
+}
+
+func (h *eventHeap) keep(entry rankedEvent, limit int) {
+	if h.Len() < limit {
+		heap.Push(h, entry)
+	} else if entry.timestamp.After((*h)[0].timestamp) {
+		(*h)[0] = entry
+		heap.Fix(h, 0)
+	}
+}
+
+func (h eventHeap) newest() []core.Event {
+	sort.Sort(sort.Reverse(h))
+	events := make([]core.Event, len(h))
+	for i, entry := range h {
+		events[i] = entry.event
+	}
+	return events
+}
+
+func summarizeEvents(ctx context.Context, events coreclient.EventInterface, req request) (*eventSummary, error) {
+	options := meta.ListOptions{Limit: req.PageSize}
+	if req.WarningsOnly {
+		options.FieldSelector = "type=Warning"
+	}
+	var recent, warnings eventHeap
+	count, sequence := 0, 0
+	for {
+		page, err := events.List(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range page.Items {
+			timestamp := event.LastTimestamp.Time
+			if timestamp.IsZero() {
+				timestamp = event.EventTime.Time
+			}
+			if timestamp.IsZero() {
+				timestamp = event.CreationTimestamp.Time
+			}
+			entry := rankedEvent{event, timestamp, sequence}
+			sequence++
+			recent.keep(entry, 25)
+			if event.Type == "Warning" {
+				count++
+				warnings.keep(entry, maxProblems)
+			}
+		}
+		if page.Continue == "" {
+			break
+		}
+		options.Continue = page.Continue
+	}
+	return &eventSummary{Recent: recent.newest(), Warnings: warnings.newest(), Count: count}, nil
+}
+
 func handle(ctx context.Context, req request) response {
 	out := response{Version: protocol, ID: req.ID}
 	if req.Version != protocol || req.Context == "" || req.PageSize <= 0 {
 		out.Error = "Invalid Go overview request"
 		return out
 	}
-	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" {
+	if req.Resource != "" && req.Resource != "namespaces" && req.Resource != "nodes" && req.Resource != "events" {
 		out.Error = "Unknown Go overview resource"
 		return out
 	}
@@ -193,6 +282,9 @@ func handle(ctx context.Context, req request) response {
 			}
 			options.Continue = page.Continue
 		}
+	} else if req.Resource == "events" {
+		resource = "Events"
+		out.Events, err = summarizeEvents(ctx, client.Events(req.Namespace), req)
 	} else {
 		out.Summary, err = summarize(ctx, client.Pods(req.Namespace), req.PageSize)
 	}
