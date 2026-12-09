@@ -769,7 +769,7 @@ class KubeService:
         if not str(selector).strip():
             raise ValueError("A label selector is needed.")
         found = []
-        for pod in self._iter_list(self._core.list_namespaced_pod, namespace, label_selector=selector):
+        for pod in self._pod_items(namespace, label_selector=selector):
             names = [c.name for c in (pod.spec.containers or [])]
             found.append((pod.metadata.name, names, (pod.status.phase if pod.status else "") or ""))
         return sorted(found)
@@ -780,7 +780,7 @@ class KubeService:
         owned = cronjob_job_uids(namespace, name, uid, jobs)
         if not owned:
             return []
-        pods = (_raw(pod) for pod in self._iter_list(self._core.list_namespaced_pod, namespace))
+        pods = (_raw(pod) for pod in self._pod_items(namespace))
         return cronjob_pod_info(namespace, owned, pods)
 
     def open_log_stream(self, namespace, pod, container=None, tail=500, timestamps=False, previous=False, since_seconds=None,
@@ -1507,11 +1507,21 @@ class KubeService:
             return self._core.list_namespaced_pod(namespace, limit=limit, _continue=token, _request_timeout=30, **options)
         return self._core.list_pod_for_all_namespaces(limit=limit, _continue=token, _request_timeout=30, **options)
 
+    def _pod_items(self, namespace=None, **options):
+        backend = self.overview_backend
+        if backend is None or not backend.executable or self.proxy:
+            if namespace:
+                return self._iter_list(self._core.list_namespaced_pod, namespace, **options)
+            return self._iter_list(self._core.list_pod_for_all_namespaces, **options)
+
+        def page(*, limit, _continue, _request_timeout, **selectors):
+            return self._pod_page(namespace, limit, _continue, selectors)
+
+        return self._iter_list(page, **options)
+
     def list_pods(self, namespace=None, label_selector=None, field_selector=None):
-        api = self._core
         options = {k: v for k, v in (("label_selector", label_selector), ("field_selector", field_selector)) if v}
-        items = (self._iter_list(api.list_namespaced_pod, namespace, **options) if namespace
-                 else self._iter_list(api.list_pod_for_all_namespaces, **options))
+        items = self._pod_items(namespace, **options)
         if self.big:  # the metrics call follows the same label subset while the pages come in
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="usage") as pool:
                 usage_f = pool.submit(self.pod_usage, namespace, label_selector)
@@ -1728,8 +1738,7 @@ class KubeService:
         if field_selector:
             selectors.append(field_selector)
         options = {"label_selector": label_selector} if label_selector else {}
-        rows = [map_pod(p) for p in self._iter_list(self._core.list_pod_for_all_namespaces,
-                                                    field_selector=",".join(selectors), **options)]
+        rows = [map_pod(p) for p in self._pod_items(field_selector=",".join(selectors), **options)]
         return self._with_usage(rows, label_selector=label_selector) if rows else rows
 
     def read_pod_log(self, namespace, pod, container, tail=500, previous=False, *, limit_bytes=None):

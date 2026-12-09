@@ -191,6 +191,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert pager.total == 2 and not pager.done
                 assert [row.name for row in pager.next()] == ["wait"]
                 assert pager.done and pager.next() == []
+                service.page_size = 1
+                assert [row.name for row in service.list_pods("demo", "app=test", "spec.nodeName=node-a")] == ["ok", "wait"]
             with monkeypatch.context() as patch:
                 def unexpected_discovery(*_args, **_kwargs):
                     pytest.fail("The Go helper should serve API discovery")
