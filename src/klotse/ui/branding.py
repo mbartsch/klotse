@@ -2,7 +2,8 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QSplashScreen
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 # First one found is used. A PNG is preferred because it can carry transparency.
@@ -32,6 +33,29 @@ def app_icon():
     """The application / window icon (an empty icon when there is no logo)."""
     pixmap = square_logo(256)
     return QIcon(pixmap) if not pixmap.isNull() else QIcon()
+
+
+def make_splash():
+    """Show the startup splash: the GUI thread is busy until the remembered clusters are reopened, so this
+    tells the user Klotse is starting instead of leaving them clicking at nothing. Close it with finish(window)."""
+    palette = QApplication.palette()
+    canvas = QPixmap(320, 300)
+    canvas.fill(palette.window().color())
+    painter = QPainter(canvas)
+    logo = square_logo(200)
+    if not logo.isNull():
+        painter.drawPixmap((canvas.width() - logo.width()) // 2, 30, logo)
+    painter.end()
+    splash = QSplashScreen(canvas)
+    splash.showMessage("Starting Klotse…", Qt.AlignBottom | Qt.AlignHCenter, palette.windowText().color())
+    splash.show()
+    QApplication.processEvents()  # paint it now; nothing else exists yet that could react
+    return splash
+
+
+def splash_message(splash, text):
+    """Show `text` on the splash. showMessage repaints at once, so no event processing runs mid-restore."""
+    splash.showMessage(text, Qt.AlignBottom | Qt.AlignHCenter, QApplication.palette().windowText().color())
 
 
 def set_macos_app_name(name="Klotse"):

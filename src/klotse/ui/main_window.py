@@ -845,14 +845,17 @@ class MainWindow(QMainWindow):
         window.show()
         return True
 
-    def restore_clusters(self):
-        """Reconnect the clusters remembered at the last exit (those still in the kubeconfig); returns them."""
+    def restore_clusters(self, progress=None):
+        """Reconnect the clusters remembered at the last exit (those still in the kubeconfig); returns them.
+        `progress(text)`, when given, is told which cluster is being reopened (the startup splash)."""
         remembered, current = self.session.saved()
         wanted = [ctx for ctx in remembered if ctx in self.contexts]
         spaces = self.session.namespaces()
         views = self.session.view_keys()
         with timings.timed("phase", "startup.restore_workspaces", clusters=len(wanted)):
-            for ctx in wanted:
+            for number, ctx in enumerate(wanted, 1):
+                if progress:
+                    progress(f"Reconnecting {ctx} ({number}/{len(wanted)})…")
                 self.open_cluster(ctx)
                 if ctx in spaces and ctx in self.workspaces:
                     self.workspaces[ctx].restore_namespace = spaces[ctx]  # applied when the namespace list arrives

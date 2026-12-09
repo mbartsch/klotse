@@ -66,7 +66,9 @@ def test_remembered_clusters_come_back_and_unknown_ones_are_skipped(qtbot, tmp_p
     MultiService.instances.clear()
     win = window(qtbot, tmp_path, MultiService)
     assert win.workspaces == {}  # the constructor alone still connects nothing
-    assert win.restore_clusters() == ["a", "b"]
+    told = []
+    assert win.restore_clusters(progress=told.append) == ["a", "b"]
+    assert told == ["Reconnecting a (1/2)…", "Reconnecting b (2/2)…"]  # the startup splash follows along
     assert [win.clusters.tabText(i) for i in range(win.clusters.count())] == ["a", "b"]
     assert win.clusters.currentWidget() is win.workspaces["b"]  # the one that was in front
 

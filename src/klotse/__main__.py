@@ -74,8 +74,10 @@ def main(argv=None):
         backend = OverviewBackend(None if overview == "python" else overview)
 
     factory = KubeService if backend is None else partial(KubeService, overview_backend=backend)
+    splash = branding.make_splash()  # building the window and reopening clusters blocks the GUI thread for seconds
     win = MainWindow(factory)  # each open cluster gets its own connection
-    win.restore_clusters()  # only the clusters the user asked to remember when exiting; otherwise a clean list
+    # only the clusters the user asked to remember when exiting; otherwise a clean list
+    win.restore_clusters(progress=lambda text: branding.splash_message(splash, text))
     exit_timer = None
 
     def bound_shutdown():
@@ -93,6 +95,7 @@ def main(argv=None):
     # Also cover native application Quit, which may bypass the window close event.
     app.aboutToQuit.connect(win.shutdown)
     win.show()
+    splash.finish(win)
     if backend is not None:
         message = ("Go Overview reads enabled: Pods, events, namespaces, nodes, node metrics, workload counts."
                    if backend.executable else "Overview reads use Python.")
