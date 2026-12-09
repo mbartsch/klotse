@@ -346,6 +346,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert [row.name for row in rows] == ["first", "second"]
                 items = service._resource_items("configmaps", "demo", label_selector="team=one", max_items=1)
                 assert [item.metadata.name for item in items] == ["first"]
+                hits, notes = service.search_objects("second kind:configmap", namespace="demo")
+                assert [hit.name for hit in hits] == ["second"] and notes == []
                 patch.setattr(service._core, "read_namespaced_config_map", unexpected_custom_list)
                 links = service.related_objects("Pod", {
                     "metadata": {"name": "wait", "namespace": "demo"},

@@ -30,6 +30,7 @@ const (
 )
 
 type request struct {
+	SinglePage                      bool
 	MaxItems                        int
 	MetadataOnly                    bool
 	Continue                        string
@@ -58,6 +59,7 @@ type summary struct {
 }
 
 type response struct {
+	Continue   string             `json:"continue,omitempty"`
 	Text       *string            `json:"text,omitempty"`
 	Log        *[]byte            `json:"log,omitempty"`
 	Version    int                `json:"version"`
@@ -270,11 +272,11 @@ func resourcePath(req request) string {
 	return path + "/" + req.Plural
 }
 
-func listResources(ctx context.Context, client *coreclient.CoreV1Client, req request) (*[]json.RawMessage, error) {
+func listResources(ctx context.Context, client *coreclient.CoreV1Client, req request, continuation *string) (*[]json.RawMessage, error) {
 	path := resourcePath(req)
 	items := make([]json.RawMessage, 0)
 	size := 0
-	next := ""
+	next := req.Continue
 	for {
 		query := client.RESTClient().Get().AbsPath(path).Param("limit", strconv.FormatInt(req.PageSize, 10))
 		if req.MetadataOnly {
@@ -324,6 +326,10 @@ func listResources(ctx context.Context, client *coreclient.CoreV1Client, req req
 			return &items, nil
 		}
 		next = page.Metadata.Continue
+		if req.SinglePage {
+			*continuation = next
+			return &items, nil
+		}
 		if next == "" {
 			return &items, nil
 		}
@@ -550,7 +556,7 @@ func handle(ctx context.Context, req request) response {
 			Timeout(timeout).DoRaw(ctx)
 	} else if req.Resource == "resource-list" {
 		resource = "Resources"
-		out.Items, err = listResources(ctx, client, req)
+		out.Items, err = listResources(ctx, client, req, &out.Continue)
 	} else if req.Resource == "workloads" {
 		resource = "Workloads"
 		out.Workloads, err = workloadCounts(ctx, client, req)

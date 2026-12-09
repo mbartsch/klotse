@@ -106,6 +106,12 @@ class OverviewBackend:
                              **{"continue": token or ""}, labelSelector=options.get("label_selector", ""),
                              fieldSelector=options.get("field_selector", ""))["object"]
 
+    def metadata_page(self, kubeconfig, context, namespace, page_size, exec_env, group, plural, token, selector):
+        response = self._request(kubeconfig, context, namespace, page_size, exec_env, resource="resource-list",
+                                 group=group, apiVersion="v1", plural=plural, metadataOnly=True, singlePage=True,
+                                 labelSelector=selector, **{"continue": token or ""})
+        return {"items": response["items"], "metadata": {"continue": response.get("continue")}}
+
     def _request(self, kubeconfig, context, namespace, page_size, exec_env, *, resource, warnings_only=False, **fields):
         pending = Future()
         with self._lock:

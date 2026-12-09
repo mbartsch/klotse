@@ -951,6 +951,20 @@ class KubeService:
             if not token:
                 return [map_helm_release(row) for row in helm.release_rows(items)]
 
+    def _search_metadata_page(self, api, infix, namespace, token, options):
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy:
+            group = {"core": "", "apps": "apps", "batch": "batch", "net": "networking.k8s.io"}[api]
+            plural = infix.replace("_", "") + ("es" if infix == "ingress" else "s")
+            try:
+                with backend.slots:
+                    return backend.metadata_page(self.kubeconfig, self._overview_context, namespace, search.PAGE_LIMIT,
+                                                 self._overview_exec_env, group, plural, token,
+                                                 options.get("label_selector", ""))
+            except (ApiException, OSError, RuntimeError, ValueError, KeyError):
+                pass
+        return None
+
     def search_objects(self, text, namespace=None, cancel=None, limit=search.HIT_LIMIT):
         """Find objects by name, label, kind or namespace across the common kinds (see `k8s/search.py` for the query words).
         Only metadata is requested (PartialObjectMetadataList), so no Secret data and no pod spec is transferred, a label term
@@ -980,9 +994,11 @@ class KubeService:
                 token, pages = None, 0
                 try:
                     while True:
-                        reply = fn(*args, limit=search.PAGE_LIMIT, _continue=token, _request_timeout=30, _preload_content=False,
-                                   _headers={"Accept": accept}, **extra)
-                        page = json.loads(reply.data)
+                        page = self._search_metadata_page(api, infix, args[0] if args else None, token, extra)
+                        if page is None:
+                            reply = fn(*args, limit=search.PAGE_LIMIT, _continue=token, _request_timeout=30,
+                                       _preload_content=False, _headers={"Accept": accept}, **extra)
+                            page = json.loads(reply.data)
                         for item in page.get("items") or []:
                             meta = item.get("metadata") or {}
                             if search.matches(meta, query):
