@@ -152,6 +152,8 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                                                        "data": {"example": "c3ludGhldGlj"}}]}
             elif path.path == "/api/v1/namespaces/demo/services":
                 payload = {"metadata": {}, "items": [{"metadata": {"name": "web", "namespace": "demo"}}]}
+            elif path.path == "/api/v1/namespaces/demo/configmaps/first":
+                payload = {"metadata": {"name": "first", "namespace": "demo"}, "data": {"key": "value"}}
             elif path.path == "/api/v1/namespaces/demo/configmaps":
                 assert options["labelSelector"] == ["team=one"]
                 second = options.get("continue") == ["two"]
@@ -308,6 +310,12 @@ def test_go_overview_matches_python_across_pages(tmp_path, monkeypatch):
                 assert [row.name for row in rows] == ["first", "second"]
                 items = service._resource_items("configmaps", "demo", label_selector="team=one", max_items=1)
                 assert [item.metadata.name for item in items] == ["first"]
+                patch.setattr(service._core, "read_namespaced_config_map", unexpected_custom_list)
+                links = service.related_objects("Pod", {
+                    "metadata": {"name": "wait", "namespace": "demo"},
+                    "spec": {"volumes": [{"name": "config", "configMap": {"name": "first"}}]},
+                })
+                assert any(link.kind == "ConfigMap" and link.name == "first" for link in links)
             with monkeypatch.context() as patch:
                 resource_items = service._resource_items
                 patch.setattr(service, "_resource_items", lambda key, *args, **kwargs:

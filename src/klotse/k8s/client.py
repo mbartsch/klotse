@@ -1081,7 +1081,10 @@ class KubeService:
                             "" if api_key == "core" else api_key, snake.replace("_", "") + "s",
                             kind, name, namespace if namespaced else None, reader,
                         ))
-                    return _raw(reader(name, namespace, _request_timeout=15) if namespaced else reader(name, _request_timeout=15))
+                    spec = SPEC_BY_KIND[kind]
+                    group, version, plural = service._resource_address(spec)
+                    return _raw(service._read_typed_object(group, plural, kind, name,
+                                                          namespace if namespaced else None, reader, version=version))
                 except ApiException:
                     return None
 
@@ -2115,24 +2118,29 @@ class KubeService:
                 pass
         return None
 
-    def _resource_items(self, key, namespace=None, *, max_items=0, **options):
-        spec = SPEC_BY_KEY[key]
-        backend = self.overview_backend
-        if backend is not None and backend.executable and not self.proxy and key != "secrets":
-            group = {
+    @staticmethod
+    def _resource_address(spec):
+        group = {
                 "core": "", "apps": "apps", "batch": "batch",
                 "net": "networking.k8s.io", "storage": "storage.k8s.io",
                 "ext": "apiextensions.k8s.io", "rbac": "rbac.authorization.k8s.io",
                 "policy": "policy", "scheduling": "scheduling.k8s.io",
                 "discovery": "discovery.k8s.io", "coordination": "coordination.k8s.io",
                 "autoscaling": "autoscaling", "admission": "admissionregistration.k8s.io",
-            }.get(spec.api)
+        }.get(spec.api)
+        version = "v2" if spec.api == "autoscaling" else "v1"
+        plural = "customresourcedefinitions" if spec.key == "crds" else spec.key
+        return group, version, plural
+
+    def _resource_items(self, key, namespace=None, *, max_items=0, **options):
+        spec = SPEC_BY_KEY[key]
+        backend = self.overview_backend
+        if backend is not None and backend.executable and not self.proxy and key != "secrets":
+            group, version, plural = self._resource_address(spec)
             if group is not None:
-                version = "v2" if spec.api == "autoscaling" else "v1"
                 list_type = version.upper() + spec.kind + "List"
                 if key == "events" and hasattr(client, "CoreV1EventList"):
                     list_type = "CoreV1EventList"
-                plural = "customresourcedefinitions" if key == "crds" else key
                 items = self._go_typed_list(group, version, plural, list_type,
                                             namespace if spec.namespaced else None, options, max_items=max_items)
                 if items is not None:
@@ -2274,14 +2282,14 @@ class KubeService:
                      for bucket, problems in result["problems"].items()}
             return result["counts"], lists, {"namespaces": result["namespaces"], "nodes": result["nodes"]}
 
-    def _read_typed_object(self, group, plural, kind, name, namespace, reader, *, timeout=15):
+    def _read_typed_object(self, group, plural, kind, name, namespace, reader, *, timeout=15, version="v1"):
         backend = self.overview_backend
-        if backend is not None and backend.executable and not self.proxy:
+        if group is not None and backend is not None and backend.executable and not self.proxy:
             try:
                 with backend.slots, timings.timed("api-read", "go:get." + plural, cluster=self._overview_context):
                     item = backend.resource(self.kubeconfig, self._overview_context, namespace,
-                                            self._overview_exec_env, group, "v1", plural, name)
-                return self._deserialize_go_object(item, "V1" + kind)
+                                            self._overview_exec_env, group, version, plural, name)
+                return self._deserialize_go_object(item, version.upper() + kind)
             except (ApiException, OSError, RuntimeError, ValueError, KeyError, AttributeError):
                 pass
         args = (name,) if namespace is None else (name, namespace)
