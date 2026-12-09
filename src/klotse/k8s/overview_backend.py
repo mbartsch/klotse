@@ -171,6 +171,13 @@ class OverviewBackend:
                                  name=name, manifest=manifest)
         return response.get("object")
 
+    def create_custom(self, kubeconfig, context, exec_env, group, version, plural,
+                      namespaced, namespace, manifest):
+        response = self._request(kubeconfig, context, namespace, 1, exec_env, resource="custom-create",
+                                 group=group, apiVersion=version, plural=plural, namespaced=namespaced,
+                                 manifest=manifest)
+        return response.get("object")
+
     def delete_resource(self, kubeconfig, context, exec_env, kind, namespace, uid, propagation):
         self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-delete",
                       kind=kind, uid=uid, propagationPolicy=propagation)

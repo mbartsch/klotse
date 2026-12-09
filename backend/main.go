@@ -810,6 +810,23 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid custom resource delete request"
 			return out
 		}
+	case "custom-create":
+		var manifest struct {
+			Metadata struct {
+				Name         string `json:"name"`
+				GenerateName string `json:"generateName"`
+			} `json:"metadata"`
+		}
+		if len(validation.IsDNS1123Subdomain(req.Group)) != 0 ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 ||
+			len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			len(req.Manifest) == 0 || json.Unmarshal(req.Manifest, &manifest) != nil ||
+			len(validation.IsDNS1123Subdomain(manifest.Metadata.Name)) != 0 || manifest.Metadata.GenerateName != "" ||
+			(req.Namespaced && len(validation.IsDNS1123Label(req.Namespace)) != 0) ||
+			(!req.Namespaced && req.Namespace != "") {
+			out.Error = "Invalid custom resource create request"
+			return out
+		}
 	case "secret-patch":
 		var patch map[string]json.RawMessage
 		if req.Namespace == "" || len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
@@ -1052,6 +1069,21 @@ func handle(ctx context.Context, req request) response {
 		var result []byte
 		if result, err = client.RESTClient().Delete().AbsPath(path).Body(options).Timeout(15 * time.Second).Do(ctx).Raw(); err != nil {
 			setAPIError(&out, err, "Go could not delete the custom resource")
+		} else {
+			out.Object = result
+		}
+		return out
+	}
+	if req.Resource == "custom-create" {
+		path := "/apis/" + req.Group + "/" + req.APIVersion
+		if req.Namespaced {
+			path += "/namespaces/" + req.Namespace
+		}
+		path += "/" + req.Plural
+		result, createErr := client.RESTClient().Post().AbsPath(path).Body(req.Manifest).
+			Timeout(30 * time.Second).Do(ctx).Raw()
+		if createErr != nil {
+			setAPIError(&out, createErr, "Go could not create the custom resource")
 		} else {
 			out.Object = result
 		}

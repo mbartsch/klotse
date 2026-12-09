@@ -1365,6 +1365,16 @@ class KubeService:
     def create_custom(self, group, version, plural, namespaced, body):
         """Create an instance of a custom resource from a manifest (the Gateway API kinds are edited this way)."""
         namespace = (body.get("metadata") or {}).get("namespace") or "default"
+        backend = getattr(self, "overview_backend", None)
+        metadata = body.get("metadata") or {}
+        if (backend is not None and backend.executable and not self.proxy and metadata.get("name")
+                and not metadata.get("generateName")):
+            # Do not retry a create after an ambiguous response; a generated name could create a second object.
+            with backend.slot(self._overview_context) as wait, timings.timed(
+                    "api-write", "go:custom.create", cluster=self._overview_context, wait=wait):
+                return backend.create_custom(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                             group, version, plural, namespaced,
+                                             namespace if namespaced else None, body)
         if namespaced:
             return self._custom.create_namespaced_custom_object(group, version, namespace, plural, body)
         return self._custom.create_cluster_custom_object(group, version, plural, body)
