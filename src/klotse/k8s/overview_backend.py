@@ -192,6 +192,12 @@ class OverviewBackend:
                                  kind=kind, manifest=manifest)
         return response.get("object")
 
+    def apply_resource(self, kubeconfig, context, exec_env, group, version, plural,
+                       namespaced, namespace, name, field_manager, manifest, dry_run):
+        self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-apply",
+                      group=group, apiVersion=version, plural=plural, namespaced=namespaced,
+                      name=name, fieldManager=field_manager, manifest=manifest, dryRun=dry_run)
+
     def restart_resource(self, kubeconfig, context, exec_env, kind, name, namespace, timestamp):
         self._request(kubeconfig, context, namespace, 1, exec_env, resource="resource-restart",
                       kind=kind, name=name, timestamp=timestamp)

@@ -771,6 +771,8 @@ class KubeService:
         if not dry_run and getattr(self, "read_only", False):
             raise ReadOnlyError(READ_ONLY_MESSAGE)  # a dry run changes nothing, so a read-only cluster still allows it
         dyn = self._dynamic_client()
+        backend = getattr(self, "overview_backend", None)
+        use_go = backend is not None and backend.executable and not getattr(self, "proxy", None)
         results = []
         for doc in docs:
             meta = doc.get("metadata") or {}
@@ -778,9 +780,18 @@ class KubeService:
             try:
                 resource = dyn.resources.get(api_version=doc["apiVersion"], kind=doc["kind"])
                 ns = (ns or default_namespace) if resource.namespaced else ""
-                options = {"dry_run": "All"} if dry_run else {}
-                dyn.server_side_apply(resource, body=doc, name=name, namespace=ns or None, force_conflicts=False,
-                                      field_manager=self.FIELD_MANAGER, **options)
+                if use_go and (not resource.namespaced or ns):
+                    api_version = doc["apiVersion"]
+                    group, version = api_version.split("/", 1) if "/" in api_version else ("", api_version)
+                    with backend.slot(self._overview_context) as wait, timings.timed(
+                            "api-write", "go:manifest.apply", cluster=self._overview_context, wait=wait):
+                        backend.apply_resource(self.kubeconfig, self._overview_context, self._overview_exec_env,
+                                               group, version, resource.name, resource.namespaced, ns, name,
+                                               self.FIELD_MANAGER, doc, dry_run)
+                else:
+                    options = {"dry_run": "All"} if dry_run else {}
+                    dyn.server_side_apply(resource, body=doc, name=name, namespace=ns or None, force_conflicts=False,
+                                          field_manager=self.FIELD_MANAGER, **options)
                 results.append((kind, ns, name, True, "valid (dry run, nothing stored)" if dry_run else "applied"))
                 if not dry_run:
                     _audit(self, "apply", [f"{kind} {ns + '/' if ns else ''}{name}"], "ok")

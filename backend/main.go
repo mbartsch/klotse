@@ -56,6 +56,7 @@ type request struct {
 	UID                             string
 	Force                           bool
 	Namespaced                      bool
+	DryRun                          bool
 	Patch                           json.RawMessage
 	Manifest                        json.RawMessage
 	PropagationPolicy               string
@@ -87,6 +88,7 @@ type request struct {
 	AuthorizationName               string
 	WarningsOnly                    bool
 	Group, APIVersion, Plural, Name string
+	FieldManager                    string
 	LabelSelector, FieldSelector    string
 }
 
@@ -904,6 +906,26 @@ func handle(ctx context.Context, req request) response {
 			out.Error = "Invalid resource replace request"
 			return out
 		}
+	case "resource-apply":
+		var manifest struct {
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		if (req.Group != "" && len(validation.IsDNS1123Subdomain(req.Group)) != 0) ||
+			len(validation.IsDNS1123Label(req.APIVersion)) != 0 ||
+			len(validation.IsDNS1123Label(req.Plural)) != 0 ||
+			len(validation.IsDNS1123Subdomain(req.Name)) != 0 ||
+			len(req.Manifest) == 0 || json.Unmarshal(req.Manifest, &manifest) != nil ||
+			manifest.Metadata.Name != req.Name ||
+			(manifest.Metadata.Namespace != "" && manifest.Metadata.Namespace != req.Namespace) ||
+			len(validation.IsDNS1123Subdomain(req.FieldManager)) != 0 ||
+			(req.Namespaced && len(validation.IsDNS1123Label(req.Namespace)) != 0) ||
+			(!req.Namespaced && req.Namespace != "") {
+			out.Error = "Invalid server-side apply request"
+			return out
+		}
 	case "resource-create":
 		route, ok := createResourceRoute(req.Kind)
 		var manifest struct {
@@ -1069,6 +1091,18 @@ func handle(ctx context.Context, req request) response {
 		err = client.RESTClient().Patch(types.MergePatchType).AbsPath(path).Body(patch).Do(ctx).Error()
 		if err != nil {
 			setAPIError(&out, err, "Go could not scale the workload")
+		}
+		return out
+	}
+	if req.Resource == "resource-apply" {
+		path := resourcePath(req) + "/" + req.Name
+		patch := client.RESTClient().Patch(types.ApplyPatchType).AbsPath(path).
+			Param("fieldManager", req.FieldManager).Body(req.Manifest)
+		if req.DryRun {
+			patch = patch.Param("dryRun", "All")
+		}
+		if err = patch.Do(ctx).Error(); err != nil {
+			setAPIError(&out, err, "Go could not apply the manifest")
 		}
 		return out
 	}
