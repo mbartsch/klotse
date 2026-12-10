@@ -64,7 +64,7 @@ git diff --check
 
 ## Security checks
 
-- `.github/workflows/security.yml` runs bandit (`bandit -r src scripts -ll`; fix or justify with `# nosec Bxxx - reason`), pip-audit, zizmor and dependency review; `codeql.yml` runs CodeQL; Dependabot updates pip and Actions weekly. `SECURITY.md` is the reporting policy.
+- `.github/workflows/security.yml` runs bandit (`bandit -r src scripts -ll`; fix or justify with `# nosec Bxxx - reason`), pip-audit, zizmor and dependency review; `codeql.yml` runs CodeQL; Dependabot updates pip and Actions weekly. Snyk scans the repository through its Git import; `.snyk` sets its Python to 3.10 (otherwise it resolves `requirements.txt` as 3.7). `SECURITY.md` is the reporting policy.
 - Workflows: pin every action to a commit SHA with the tag in a comment, set `permissions` explicitly, use `persist-credentials: false` on read-only checkouts, and pass untrusted text (PR titles, branch names) through `env:`, never inline in `run:`.
 - Data from a cluster is untrusted: validate it before it builds an address or a command.
 

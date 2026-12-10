@@ -38,7 +38,7 @@ Workload navigation (#829) adds one-step owner and child actions in resource men
 
 PyPI smoke tests use writable pipx paths on GitHub-hosted Ubuntu (#858).
 
-Dependency minimums from Snyk: `requirements.txt` and `pyproject.toml` require the fixed versions of the Kubernetes client's transitive urllib3 (2.8), requests (2.33), idna (3.15) and oauthlib (4.0). The PyYAML finding has no fixed version yet. Checked with a pip dry-run resolve only.
+Dependency minimums from Snyk: `requirements.txt` and `pyproject.toml` require the fixed versions of the Kubernetes client's transitive urllib3 (2.8), requests (2.33), idna (3.15) and oauthlib (4.0). The PyYAML finding has no fixed version yet. Checked with a pip dry-run resolve only. `.snyk` tells Snyk's Git scan to use Python 3.10, Klotse's minimum, instead of its default 3.7.
 
 ## More ideas (second investigation)
 
