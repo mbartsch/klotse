@@ -93,6 +93,9 @@ def main(argv=None):
     app.setDesktopFileName("klotse")  # Wayland matches the window to klotse.desktop (see desktop_entry.py)
     app.setWindowIcon(branding.app_icon())
     overview = os.environ.get("KLOTSE_OVERVIEW_BACKEND")
+    if overview is None and getattr(sys, "frozen", False):
+        from .k8s.overview_backend import bundled_executable
+        overview = bundled_executable()
     backend = None
     if overview:
         from .k8s.overview_backend import OverviewBackend
@@ -124,8 +127,8 @@ def main(argv=None):
     win.show()
     splash.finish(win)
     if backend is not None:
-        message = ("Go Overview reads enabled: Pods, events, namespaces, nodes, node metrics, workload counts."
-                   if backend.executable else "Overview reads use Python.")
+        message = ("Go backend enabled: Kubernetes resources, metrics, logs and resource writes."
+                   if backend.executable else "Kubernetes reads and writes use Python.")
         if sys.stderr is not None:
             print(message, file=sys.stderr)
         win.statusBar().showMessage(message, 15000)

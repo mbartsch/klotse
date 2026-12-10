@@ -28,6 +28,9 @@ ASSETS = ROOT / "src" / "klotse" / "assets"
 LOGO = ASSETS / "klotse_logo.png"
 ICON_DIR = ROOT / "build" / "icons"
 IS_WINDOWS, IS_MAC = sys.platform == "win32", sys.platform == "darwin"
+GO_HELPER = ROOT / "build" / "go-backend" / ("klotse-overview-backend.exe" if IS_WINDOWS else "klotse-overview-backend")
+if not GO_HELPER.is_file():
+    raise FileNotFoundError(f"Build the Go helper before PyInstaller: {GO_HELPER}")
 
 # The files under src/klotse/assets go to klotse/assets in the app, subfolders included (assets/xterm holds the embedded terminal's
 # page; without it the packaged self-test fails). The editable sources in assets/source/ are not packaged.
@@ -41,6 +44,7 @@ for path in ASSETS.rglob("*"):
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "entry.py")],
     pathex=[str(ROOT / "src")],
+    binaries=[(str(GO_HELPER), ".")],
     datas=datas,
     # The bundled plugins are loaded by name at run time (klotse.plugins.manager.BUNDLED_MODULES), so nothing imports
     # them for PyInstaller to see: list them all, with what they import. The --self-test "plugins" check proves it.

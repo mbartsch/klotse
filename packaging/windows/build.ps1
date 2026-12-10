@@ -38,7 +38,12 @@ $version = (& $py -c "import klotse; print(klotse.__version__)").Trim()
 $numeric = [regex]::Match($version, '^\d+(\.\d+){0,2}').Value
 Write-Host "Building Klotse $version"
 
-# 2. freeze
+# 2. build the bundled Go backend, then freeze
+$goBackend = Join-Path $root "build\go-backend\klotse-overview-backend.exe"
+New-Item -ItemType Directory -Force (Split-Path $goBackend) | Out-Null
+Push-Location (Join-Path $root "backend")
+try { Invoke-Checked "Go backend" { & go build -o $goBackend . } } finally { Pop-Location }
+
 Remove-Item -Recurse -Force (Join-Path $root "dist\Klotse") -ErrorAction SilentlyContinue
 Invoke-Checked "PyInstaller" { & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\klotse.spec }
 $exe = Join-Path $root "dist\Klotse\Klotse.exe"

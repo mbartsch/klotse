@@ -1,12 +1,14 @@
-"""Opt-in local process for Overview reads, shared by every cluster."""
+"""Local Go process for Kubernetes reads and writes, shared by every cluster."""
 
 import base64
 import contextlib
 import json
 import subprocess
+import sys
 import time
 from concurrent.futures import Future
 from itertools import count
+from pathlib import Path
 from threading import Lock, Semaphore, Thread
 from types import SimpleNamespace
 
@@ -15,6 +17,21 @@ from kubernetes.client.exceptions import ApiException
 
 PER_CLUSTER = 2  # requests one cluster may have in the Go child at once
 TOTAL = 8  # requests all clusters together may have there; backend/main.go maxConcurrent must match
+
+
+def bundled_executable():
+    """The helper inside a frozen Windows or macOS app, if present."""
+    if not getattr(sys, "frozen", False):
+        return None
+    name = "klotse-overview-backend.exe" if sys.platform == "win32" else "klotse-overview-backend"
+    roots = [Path(sys.executable).parent]
+    if bundle_root := getattr(sys, "_MEIPASS", None):
+        roots.insert(0, Path(bundle_root))
+    for root in roots:
+        executable = root / name
+        if executable.is_file():
+            return str(executable)
+    return None
 
 
 class _GoLogSocket:

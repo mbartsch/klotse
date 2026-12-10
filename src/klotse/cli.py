@@ -11,6 +11,7 @@ file; --version prints to stdout as usual.
 """
 import os
 import shutil
+import subprocess
 import sys
 
 from . import __display_version__ as __version__  # what the app reports; plain X.Y.Z for a tagged release
@@ -96,9 +97,22 @@ def _self_test_checks():
         found = shutil.which("kubectl")
         return found or "not found on PATH (needed for shells, attach and drain)"
 
+    def go_backend():
+        if not getattr(sys, "frozen", False):
+            return "source installation (helper built by run.sh or run.bat)"
+        from .k8s.overview_backend import bundled_executable
+        executable = bundled_executable()
+        if executable is None:
+            raise RuntimeError("the Go backend is missing from the package")
+        result = subprocess.run([executable], input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False)
+        if result.returncode != 0:
+            raise RuntimeError(f"the Go backend failed to start (exit code {result.returncode})")
+        return "bundled helper starts"
+
     return [("version", lambda: __version__), ("mode", frozen), ("imports", imports), ("qt", qt), ("logo", logo),
             ("about dialog", dialog), ("plugins", plugins), ("embedded terminal", embedded_terminal),
-            ("kubectl", kubectl)]
+            ("go backend", go_backend), ("kubectl", kubectl)]
 
 
 def self_test(report_file=None):

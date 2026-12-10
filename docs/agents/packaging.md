@@ -1,6 +1,7 @@
 # Packaging
 
 - PyInstaller from `packaging/klotse.spec` in the isolated `.venv-build`; output in git-ignored `dist/` and `build/`. See `packaging/README.md`.
+- Windows and macOS build scripts compile the Go helper first and bundle it as an executable. The frozen app selects it by default; `--self-test` starts it and fails if it is missing.
 - In a frozen app `sys.executable` is the app binary and there are no loose `.py` files: never run `sys.executable some_script.py`; ship runtime-read files via the spec's `datas` (files directly in `src/klotse/assets/` are automatic, `assets/source/` is not).
 - `--self-test` is the packaged smoke test; add a check when the app starts depending on something that could be missing from a bundle. QtWebEngine is required there in packaged apps only.
 - **Releases:** the version lives in `src/klotse/_version.py` and changes only in a release PR (branch `release/vX.Y.Z`, title `Release vX.Y.Z`, only the version file and `CHANGELOG.md`) defined by `scripts/release.py` and `.github/workflows/release.yml`. Merging tags the merge commit; Package and PyPI workflows run on `v*` tags (PyPI waits for the `pypi` environment approval). Build scripts write a git-ignored `_build_info.py` so the app reports `X.Y.Z+g<commit>` off a tag. A `RELEASE_TOKEN` secret lets release PRs start their own checks. **Never tag or publish by hand or without the owner's explicit go-ahead; publishing is irreversible.**

@@ -11,6 +11,8 @@ Native packages for Windows and macOS, built with [PyInstaller](https://pyinstal
 
 Everything builds in an isolated `.venv-build` that holds only the runtime dependencies plus PyInstaller and Pillow
 (`requirements-build.txt`), so nothing from your development environment leaks into the app.
+Go 1.25+ is also required to build the bundled backend. Both build scripts compile it before PyInstaller runs;
+the packaged self-test starts the helper and fails if it is missing or cannot run.
 
 ## Building locally
 
@@ -95,7 +97,7 @@ poor fits because their sandboxes block exactly those host tools.
 These are the reasons the packaged app has code paths that a plain `python -m klotse` run does not:
 
 - **Self-test.** `Klotse --self-test [REPORT_FILE]` checks that the Qt plugins, the logo and the imports are really
-  inside the bundle and that the dialogs can be built. The Windows app has no console, so give it a file to write to.
+  inside the bundle, that the Go backend starts, and that the dialogs can be built. The Windows app has no console, so give it a file to write to.
   `Klotse --version` prints the version.
 - **macOS shell sessions.** The Terminal/iTerm2 runner is normally a separate Python script. A packaged app has no
   script file and no separate Python, so the shell is started with `Klotse --terminal-session ...`, handled in

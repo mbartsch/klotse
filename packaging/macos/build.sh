@@ -29,6 +29,9 @@ VERSION="$("$PY" -c 'import klotse; print(klotse.__version__)')"
 ARCH="$(uname -m)"
 echo "Building Klotse $VERSION for $ARCH"
 
+mkdir -p build/go-backend
+(cd backend && go build -o "$ROOT/build/go-backend/klotse-overview-backend" .)
+
 rm -rf dist/Klotse dist/Klotse.app
 "$PY" -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging/klotse.spec
 APP="dist/Klotse.app"

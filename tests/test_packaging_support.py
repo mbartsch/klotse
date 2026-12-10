@@ -4,6 +4,7 @@ import os
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -28,7 +29,7 @@ def test_self_test_passes_here_and_writes_a_report_file(qtbot, tmp_path, capsys)
     report = tmp_path / "report.txt"
     assert cli.handle(["--self-test", str(report)]) == 0
     text = report.read_text(encoding="utf-8")
-    for name in ("version", "mode", "imports", "qt", "logo", "about dialog", "kubectl"):
+    for name in ("version", "mode", "imports", "qt", "logo", "about dialog", "go backend", "kubectl"):
         assert f"{name}:" in text
     assert "FAIL" not in text and text.rstrip().endswith("RESULT: OK")
     assert capsys.readouterr().out == ""  # nothing on stdout when a file was given
@@ -57,6 +58,39 @@ def test_the_module_runs_as_a_program():
     result = subprocess.run([sys.executable, "-m", "klotse", "--version"], capture_output=True, text=True,
                             env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}, timeout=60)
     assert result.returncode == 0 and result.stdout.strip() == f"Klotse {klotse.__display_version__}"
+
+
+def test_frozen_self_test_starts_the_bundled_go_backend(tmp_path, monkeypatch):
+    from klotse.k8s.overview_backend import bundled_executable
+
+    name = "klotse-overview-backend.exe" if sys.platform == "win32" else "klotse-overview-backend"
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    helper = bundle / name
+    helper.write_bytes(b"backend")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "app" / "Klotse"))
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    check = dict(cli._self_test_checks())["go backend"]
+    assert check() == "bundled helper starts"
+    assert seen[0][0] == [str(helper)] and seen[0][1]["input"] == b""
+
+    helper.unlink()
+    with pytest.raises(RuntimeError, match="missing from the package"):
+        check()
+
+    beside_app = Path(sys.executable).parent
+    beside_app.mkdir()
+    helper = beside_app / name
+    helper.write_bytes(b"backend")
+    assert bundled_executable() == str(helper)
 
 
 # ---- the macOS terminal session in a packaged app ---------------------------------------------------------------
