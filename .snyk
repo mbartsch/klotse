@@ -1,0 +1,6 @@
+# Snyk (https://snyk.io) policy file.
+version: v1.25.0
+# Klotse requires Python 3.10 or later; without this, Snyk's Git import resolves requirements.txt
+# as Python 3.7 and reports old transitive releases that a real install never gets.
+language-settings:
+  python: '3.10'
