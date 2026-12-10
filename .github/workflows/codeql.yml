@@ -1,4 +1,4 @@
-# GitHub's CodeQL static analysis for the Python code. Results appear under Security -> Code scanning.
+# GitHub's CodeQL static analysis. Results appear under Security -> Code scanning.
 name: CodeQL
 
 on:
@@ -15,20 +15,38 @@ permissions:
 
 jobs:
   analyze:
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write
       actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: javascript-typescript
+            build-mode: none
+          - language: actions
+            build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
-          languages: python
-          build-mode: none
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
           queries: security-extended
+          # Vendored xterm.js bundles are third-party; scanning them only adds noise.
+          config: |
+            paths-ignore:
+              - src/klotse/assets/xterm/xterm.js
+              - src/klotse/assets/xterm/addon-fit.js
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
-          category: "/language:python"
+          category: "/language:${{ matrix.language }}"
