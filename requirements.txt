@@ -12,3 +12,9 @@ pywinpty>=2.0.1; platform_system == "Windows"
 # SOCKS proxies for the Kubernetes client (urllib3 SOCKS support).
 PySocks>=1.7
 psutil>=5.9
+# Not imported directly (the Kubernetes client pulls them in): minimums are the versions that fix
+# the vulnerabilities Snyk reports for older releases.
+urllib3>=2.8
+requests>=2.33
+idna>=3.15
+oauthlib>=4.0

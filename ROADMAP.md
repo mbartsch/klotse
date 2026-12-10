@@ -38,6 +38,8 @@ Workload navigation (#829) adds one-step owner and child actions in resource men
 
 PyPI smoke tests use writable pipx paths on GitHub-hosted Ubuntu (#858).
 
+Dependency minimums from Snyk: `requirements.txt` and `pyproject.toml` require the fixed versions of the Kubernetes client's transitive urllib3 (2.8), requests (2.33), idna (3.15) and oauthlib (4.0). The PyYAML finding has no fixed version yet. Checked with a pip dry-run resolve only.
+
 ## More ideas (second investigation)
 
 Resource table context menus (#233, implemented locally; pending review): row and bulk menus group inspection, workload operations, navigation/connectivity, and list controls with separators; delete, terminate, force terminate, node deletion and Helm uninstall actions sit in a final destructive section. Permission hints, read-only availability, and existing confirmations are preserved. Focused offscreen menu ordering checks are in `tests/test_bulk.py` and `tests/test_table_cells.py`.
