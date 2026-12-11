@@ -895,9 +895,9 @@ class KubeService:
         patch(name, namespace, disable.disable_patch(kind, _raw(read(name, namespace)), key, value))
 
     @mutating
-    def enable_workload(self, kind, name, namespace):
+    def enable_workload(self, kind, name, namespace, key, value):
         read, patch = self._workload_api(kind)
-        patch(name, namespace, disable.enable_patch(kind, _raw(read(name, namespace))))
+        patch(name, namespace, disable.enable_patch(kind, _raw(read(name, namespace)), key, value))
 
     @mutating
     def set_hpa_bounds(self, name, namespace, minimum, maximum):

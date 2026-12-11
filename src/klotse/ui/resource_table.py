@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QComp
 
 from ..k8s import workload_navigation
 from ..k8s.clone import COPYABLE
-from ..k8s.disable import DISABLEABLE, DISABLED_ANNOTATION, previous_bounds
+from ..k8s.disable import DEFAULT_KEY, DEFAULT_VALUE, DISABLEABLE, is_disabled, previous_bounds
 from ..k8s.resources import DELETABLE_KINDS
 from ..k8s.timing import timings
 from .wording import counted, plural_label
 from . import filter_expr, theme
 from .action_icons import action_icon
 from .customizations import ANNOTATION_KINDS
+from .disable_settings import DisableSelector
 from .loading_pane import LoadingPane
 from .table_model import TableModel, age_sort_value
 
@@ -1084,7 +1085,9 @@ class ResourceTable(QWidget):
         if self.kind in RESTARTABLE:
             add("restart", "Restart…", lambda: self.restart_requested.emit(self.kind, row), primary=True, permission="restart")
         if self.kind in DISABLEABLE:
-            disabled = DISABLED_ANNOTATION in (((getattr(row, "raw", None) or {}).get("metadata") or {}).get("annotations") or {})
+            chosen = DisableSelector(_settings) if _settings is not None else None
+            disabled = is_disabled(getattr(row, "raw", None) or {}, chosen.key if chosen else DEFAULT_KEY,
+                                   chosen.value if chosen else DEFAULT_VALUE)
             key, title = ("enable", "Enable…") if disabled else ("disable", "Disable…")
             add("disable", title, lambda a=key: self.workload_requested.emit(a, self.kind, row), permission="disable")
         if self.kind == "HorizontalPodAutoscaler":
