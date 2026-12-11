@@ -37,6 +37,7 @@ from .terminal import open_terminal
 from .metrics_sources import ForwardDefaults, MetricsSources
 from .metric_query_settings import QueryDefaults
 from .preferences import DebugSettings, KubeconfigSettings, PreferencesDialog
+from .disable_settings import DisableSelector
 from .cloud_clusters_dialog import CloudClustersDialog
 from ..k8s.cloud_clusters import CloudError, default_generated_path, main_kubeconfig_path, remove_contexts
 from .big_clusters import NOTICE_TEXT, BigClusters
@@ -1585,7 +1586,8 @@ class MainWindow(QMainWindow):
                                    forward=ForwardDefaults(self.label_settings.store), query=QueryDefaults(self.label_settings.store),
                                    proxy=self.proxy_settings, metrics=MetricsSources(self.label_settings.store),
                                    metrics_test=self._test_metrics_source, metrics_discover=self._discover_metrics_sources,
-                                   confirm_kubeconfig=self._confirm_kubeconfig_change)
+                                   confirm_kubeconfig=self._confirm_kubeconfig_change,
+                                   disable=DisableSelector(self.label_settings.store))
         if plugin_id and dialog.plugins_panel is not None:
             dialog.tabs.setCurrentWidget(dialog.plugins_panel)
             for index in range(dialog.plugins_panel.list.count()):
