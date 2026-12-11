@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QObject, QSignalBlocker, QSize, QThreadPool, 
 from PySide6.QtGui import QAction, QFont, QKeySequence
 from PySide6.QtWidgets import (QComboBox, QCompleter, QLineEdit, QToolButton, QDialog, QDockWidget, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
                                QStyle, QTabWidget, QToolBar, QSizePolicy, QWidget,
-                               QDialogButtonBox, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout)
+                               QDialogButtonBox, QFormLayout, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout)
 from shiboken6 import isValid
 
 from ..k8s.api_index import ApiIndex
@@ -28,6 +28,8 @@ from .apply_dialog import ApplyDialog
 from .binding_editor import BINDING_KINDS, BindingEditDialog, care_warnings
 from .command_view import CommandView
 from ..k8s.clone import clone_manifest
+from ..k8s.disable import previous_bounds
+from .disable_settings import DisableSelector
 from ..k8s import gateway as gateway_api
 from ..k8s.timing import name_of, timings
 from . import big_clusters
@@ -823,6 +825,7 @@ class ClusterWorkspace(QMainWindow):
         widget.edit_requested.connect(self.edit_resource)
         widget.scale_requested.connect(self.scale_resource)
         widget.restart_requested.connect(self.restart_resource)
+        widget.workload_requested.connect(self.workload_action)
         widget.history_requested.connect(self.show_rollout_history)
         widget.compare_requested.connect(self.compare_objects)
         widget.metrics_requested.connect(self.show_metrics)
@@ -3464,6 +3467,62 @@ class ClusterWorkspace(QMainWindow):
             return
         self.message.emit(f"Restarting {kind} {row.name}…")
         self._run(self.service.restart, lambda _: self._restarted(kind, row.name), kind, row.name, row.namespace)
+
+    def workload_action(self, action, kind, row):
+        """Disable / Enable a Deployment or DaemonSet; set or restore an autoscaler's min/max replicas."""
+        if not self._writable("change workloads"):
+            return
+        name = f"{row.namespace}/{row.name}"
+
+        def confirmed(title, text):
+            return QMessageBox.question(self, title, f"Cluster: {self.cluster_label()}\n{text}",
+                                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+        def run(call, verb, *args):
+            self._run(call, lambda _: self._saved(kind, row.name, verb), *args)
+
+        if action == "disable":
+            selector = DisableSelector(self.label_settings.store)
+            key, value = selector.key, selector.value
+            extra = " and scales it to 0 replicas" if kind == "Deployment" else ""
+            if confirmed(f"Disable {kind}", f"Disable {kind} {name}?\n\nThis adds the node selector {key}={value}{extra}, "
+                         "so its pods stop. A node that has this label would still run them.\n\nEnable… puts the old "
+                         "settings back. A GitOps tool or Helm upgrade may undo this."):
+                run(self.service.disable_workload, "Disabled", kind, row.name, row.namespace, key, value)
+        elif action == "enable":
+            if confirmed(f"Enable {kind}", f"Enable {kind} {name}?\n\nThe settings from before Disable are put back."):
+                run(self.service.enable_workload, "Enabled", kind, row.name, row.namespace)
+        elif action == "hpa-replicas":
+            spec = row.raw.get("spec") or {}
+            bounds = self._ask_bounds(row, spec.get("minReplicas", 1), spec.get("maxReplicas", 1))
+            if bounds:
+                run(self.service.set_hpa_bounds, "Saved", row.name, row.namespace, *bounds)
+        elif action == "hpa-restore":
+            previous = previous_bounds(row.raw)
+            if previous and confirmed("Restore replicas", f"Set {name} back to minimum {previous[0]}, maximum {previous[1]}?"):
+                run(self.service.restore_hpa_bounds, "Restored", row.name, row.namespace)
+
+    def _ask_bounds(self, row, minimum, maximum):
+        """(min, max) chosen by the user, or None."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Set min/max replicas")
+        form = QFormLayout(dialog)
+        form.addRow(QLabel(f"Cluster: {self.cluster_label()}\n{row.namespace}/{row.name}"))
+        low, high = QSpinBox(), QSpinBox()
+        for box, value in ((low, minimum), (high, maximum)):
+            box.setRange(1, 1_000_000)
+            box.setValue(value)
+        low.valueChanged.connect(lambda v: high.setValue(max(v, high.value())))
+        high.valueChanged.connect(lambda v: low.setValue(min(v, low.value())))
+        form.addRow("Minimum replicas", low)
+        form.addRow("Maximum replicas", high)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        accepted = dialog.exec() == QDialog.Accepted
+        dialog.deleteLater()
+        return (low.value(), high.value()) if accepted else None
 
     def show_rollout_history(self, kind, row):
         """The revisions of a Deployment, with a way back to an earlier one. Looking is always allowed; rolling back is not

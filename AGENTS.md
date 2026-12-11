@@ -24,7 +24,7 @@ Preferences > General owns the persisted application font family and point-size 
 - Package `klotse`, Python `>=3.10`, setuptools `src/` layout. The version is one line in `src/klotse/_version.py` and changes only in a release PR (see Packaging).
 - Continue the Go migration on `go-port` in read-first order, then move writes while preserving mutation preconditions. Its source launchers default to Go for connection and API discovery (including metrics-server availability), schema, paginated resource tables (including Trivy server-side Table lists) and named reads (including Secret contents and Trivy report details), foreground resource watches, Pod log snapshots and streams, authorization reviews, metadata pickers/audits, Prometheus/VictoriaMetrics reads, Helm release metadata lists and on-demand revision reads, metrics-server samples for Nodes, Pods, and workloads, named Namespace and built-in/custom-resource creation, manual CronJob Job creation, Deployment/StatefulSet/DaemonSet restart, Secret patches, resourceVersion-guarded built-in/custom-resource replacement, node cordon/uncordon, UID-preconditioned node/Pod/custom-resource/built-in deletion, workload scaling, and CronJob suspend/resume. Generated-name creates remain on Python, and Go create/restart requests are not retried after ambiguous responses. Set `KLOTSE_OVERVIEW_BACKEND=python` for the Python baseline. See [build and comparison steps](backend/README.md) before changing or measuring it.
 - The Windows and macOS package builders compile and bundle the Go helper. Frozen apps select it by default, and the packaged `--self-test` starts it. Linux pipx still needs an explicitly supplied helper for Go mode.
-- Runtime deps: `PySide6-Essentials>=6.6`, `PySide6-WebEngine>=6.6` (embedded terminal; about 300 MB, accepted by the owner), `kubernetes>=29`, `PyYAML>=6`, `pywinpty>=2.0.1` on Windows, `PySocks>=1.7` (SOCKS proxies for the Kubernetes client), `psutil>=5.9` (resident memory for debug timing). Dev deps add `pytest`, `pytest-qt`. Keep `pyproject.toml` and `requirements.txt` consistent.
+- Runtime deps: `PySide6-Essentials>=6.6`, `PySide6-WebEngine>=6.6` (embedded terminal; about 300 MB, accepted by the owner), `kubernetes>=29`, `PyYAML>=6`, `pywinpty>=2.0.1` on Windows, `PySocks>=1.7` (SOCKS proxies for the Kubernetes client), `psutil>=5.9` (resident memory for debug timing), and minimums for the Kubernetes client's transitive `urllib3>=2.8`, `requests>=2.33`, `idna>=3.15`, `oauthlib>=4.0` (the fixed versions of the vulnerabilities Snyk reports; never imported directly). Dev deps add `pytest`, `pytest-qt`. Keep `pyproject.toml` and `requirements.txt` consistent.
 - Work lands on `master` through squash-merged PRs (`mbartsch/klotse`). Branch from an up-to-date `master`; never commit to `master`. Use `gh` for PRs.
 - Preserve uncommitted work in the tree; do not reset or discard it, and do not assume it is committed or pushed.
 - License Apache-2.0 (`LICENSE`, pyproject `license`, `about.LICENSE`: keep in step). README and About carry the Linux Foundation trademark disclaimer. Do not use the Kubernetes logo or put the mark in the product name; the logo is a circle badge, teal/amber, no heptagon: keep it that way.
@@ -65,7 +65,7 @@ git diff --check
 
 ## Security checks
 
-- `.github/workflows/security.yml` runs bandit (`bandit -r src scripts -ll`; fix or justify with `# nosec Bxxx - reason`), pip-audit, zizmor and dependency review; `codeql.yml` runs CodeQL; Dependabot updates pip and Actions weekly. `SECURITY.md` is the reporting policy.
+- `.github/workflows/security.yml` runs bandit (`bandit -r src scripts -ll`; fix or justify with `# nosec Bxxx - reason`), pip-audit, zizmor and dependency review; `codeql.yml` runs CodeQL; Dependabot updates pip and Actions weekly. Snyk scans the repository through its Git import; `.snyk` sets its Python to 3.10 (otherwise it resolves `requirements.txt` as 3.7). `SECURITY.md` is the reporting policy.
 - Workflows: pin every action to a commit SHA with the tag in a comment, set `permissions` explicitly, use `persist-credentials: false` on read-only checkouts, and pass untrusted text (PR titles, branch names) through `env:`, never inline in `run:`.
 - Data from a cluster is untrusted: validate it before it builds an address or a command.
 
@@ -110,6 +110,8 @@ git diff --check
 - #777: keep the optional All clusters page hidden until added to its workspace tab; an unmanaged visible child intercepts menu-bar mouse input.
 
 - #379: the metrics source Add/Edit dialog offers Test, metrics-server only and Use the global default. Test uses unsaved values, requires HTTP-auth acknowledgement, discards stale replies and never saves settings.
+
+- Disable / Enable (Deployment, DaemonSet) and HPA Set / Restore min/max: patches are built in `k8s/disable.py`, previous values live in the annotations `klotse.io/before-disable` and `klotse.io/previous-replicas`; the node selector is set in Preferences > General (`ui/disable_settings.py`). Disabling a Deployment also scales it to 0, otherwise its rolling update keeps the old pods. Rows send `workload_requested`, never `action_requested` (that means delete for these kinds). Offline tests only.
 
 ## graphify
 

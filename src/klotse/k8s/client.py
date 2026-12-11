@@ -22,7 +22,7 @@ from kubernetes.client.rest import should_bypass_proxies
 from kubernetes.utils import parse_quantity
 from urllib3.exceptions import MaxRetryError
 
-from . import connect_help, helm, metrics_history, preflight, prometheus, process_env, related, rollout, search, trivy, workload_navigation
+from . import connect_help, disable, helm, metrics_history, preflight, prometheus, process_env, related, rollout, search, trivy, workload_navigation
 from .timing import name_of, timings
 from .models import DeploymentRow, NamespaceRow, NodeRow, PodRow, ReplicaSetRow, StatefulSetRow
 from .api_index import ApiResource
@@ -881,6 +881,35 @@ class KubeService:
             return bool(status.allowed), status.reason or status.evaluation_error or ""
         status = result.get("status") or {}
         return bool(status.get("allowed")), status.get("reason") or status.get("evaluationError") or ""
+
+    def _workload_api(self, kind):
+        """(read, patch) for the kinds that can be disabled."""
+        suffix = {"Deployment": "deployment", "DaemonSet": "daemon_set"}.get(kind)
+        if suffix is None:
+            raise ValueError(f"Disabling {kind} is not supported")
+        return getattr(self._apps, f"read_namespaced_{suffix}"), getattr(self._apps, f"patch_namespaced_{suffix}")
+
+    @mutating
+    def disable_workload(self, kind, name, namespace, key, value):
+        read, patch = self._workload_api(kind)
+        patch(name, namespace, disable.disable_patch(kind, _raw(read(name, namespace)), key, value))
+
+    @mutating
+    def enable_workload(self, kind, name, namespace):
+        read, patch = self._workload_api(kind)
+        patch(name, namespace, disable.enable_patch(kind, _raw(read(name, namespace))))
+
+    @mutating
+    def set_hpa_bounds(self, name, namespace, minimum, maximum):
+        api = self._apis["autoscaling"]
+        live = _raw(api.read_namespaced_horizontal_pod_autoscaler(name, namespace))
+        api.patch_namespaced_horizontal_pod_autoscaler(name, namespace, disable.bounds_patch(live, minimum, maximum))
+
+    @mutating
+    def restore_hpa_bounds(self, name, namespace):
+        api = self._apis["autoscaling"]
+        live = _raw(api.read_namespaced_horizontal_pod_autoscaler(name, namespace))
+        api.patch_namespaced_horizontal_pod_autoscaler(name, namespace, disable.restore_bounds_patch(live))
 
     RESTART_ANNOTATION = "kubectl.kubernetes.io/restartedAt"
 
