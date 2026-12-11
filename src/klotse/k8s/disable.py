@@ -37,15 +37,23 @@ def _saved(obj, annotation):
     return saved
 
 
+def _selector(obj):
+    return (((obj.get("spec") or {}).get("template") or {}).get("spec") or {}).get("nodeSelector") or {}
+
+
+def is_disabled(obj, key, value):
+    """Disabled here, or by hand: the object already has the disable selector."""
+    return DISABLED_ANNOTATION in _annotations(obj) or _selector(obj).get(key) == value
+
+
 def disable_patch(kind, obj, key, value):
     if kind not in DISABLEABLE:
         raise ValueError(f"Disabling {kind} is not supported")
     check_selector(key, value)
-    if DISABLED_ANNOTATION in _annotations(obj):
+    if is_disabled(obj, key, value):
         raise ValueError(f"This {kind} is already disabled")
     spec = obj.get("spec") or {}
-    selector = ((spec.get("template") or {}).get("spec") or {}).get("nodeSelector") or {}
-    saved = {"key": key, "value": selector.get(key)}
+    saved = {"key": key, "value": _selector(obj).get(key)}
     patch = {"spec": {"template": {"spec": {"nodeSelector": {key: value}}}}}
     if kind == "Deployment":
         saved["replicas"] = spec.get("replicas", 1)
@@ -54,9 +62,15 @@ def disable_patch(kind, obj, key, value):
     return patch
 
 
-def enable_patch(kind, obj):
+def enable_patch(kind, obj, key, value):
+    """Put back what Disable saved. Without that annotation, remove the selector `key=value`; a Deployment at 0 goes to 1."""
     if kind not in DISABLEABLE:
         raise ValueError(f"Enabling {kind} is not supported")
+    if DISABLED_ANNOTATION not in _annotations(obj) and is_disabled(obj, key, value):
+        patch = {"spec": {"template": {"spec": {"nodeSelector": {key: None}}}}}
+        if kind == "Deployment" and (obj.get("spec") or {}).get("replicas") == 0:
+            patch["spec"]["replicas"] = 1
+        return patch
     saved = _saved(obj, DISABLED_ANNOTATION)
     key, value, replicas = saved.get("key"), saved.get("value"), saved.get("replicas")
     if not isinstance(key, str) or not isinstance(value, (str, type(None))):

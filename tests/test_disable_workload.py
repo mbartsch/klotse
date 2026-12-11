@@ -38,7 +38,7 @@ def test_disable_then_enable_puts_everything_back(kind, selector):
     assert obj["spec"]["replicas"] == (0 if kind == "Deployment" else 3)
     with pytest.raises(ValueError):
         disable.disable_patch(kind, obj, "KlotseDisable", "true")  # would lose the saved values
-    applied(obj, disable.enable_patch(kind, obj))
+    applied(obj, disable.enable_patch(kind, obj, "KlotseDisable", "true"))
     assert obj == workload(selector)
 
 
@@ -46,7 +46,22 @@ def test_disable_then_enable_puts_everything_back(kind, selector):
                                    json.dumps({"key": "k", "value": None, "replicas": -1})])
 def test_a_tampered_annotation_is_refused(saved):
     with pytest.raises(ValueError):
-        disable.enable_patch("Deployment", workload(annotations={disable.DISABLED_ANNOTATION: saved}))
+        disable.enable_patch("Deployment", workload(annotations={disable.DISABLED_ANNOTATION: saved}), "KlotseDisable", "true")
+
+
+@pytest.mark.parametrize("kind, replicas, after", [("DaemonSet", 3, 3), ("Deployment", 0, 1), ("Deployment", 2, 2)])
+def test_a_selector_added_by_hand_can_be_enabled(kind, replicas, after):
+    obj = workload({"KlotseDisable": "true", "disk": "ssd"}, replicas)
+    assert disable.is_disabled(obj, "KlotseDisable", "true")
+    applied(obj, disable.enable_patch(kind, obj, "KlotseDisable", "true"))
+    assert obj == workload({"disk": "ssd"}, after)
+
+
+def test_the_menu_offers_enable_for_a_matching_selector(qtbot):
+    table = make_ws(qtbot).deploy_table
+    for selector, title in (({"KlotseDisable": "true"}, "Enable…"), ({"KlotseDisable": "false"}, "Disable…")):
+        [action] = [a for a in table.row_actions(row(workload(selector))) if a.key == "disable"]
+        assert action.title == title
 
 
 def test_bounds_keep_the_original_values_until_restored():
