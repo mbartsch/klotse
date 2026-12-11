@@ -28,7 +28,7 @@ from .apply_dialog import ApplyDialog
 from .binding_editor import BINDING_KINDS, BindingEditDialog, care_warnings
 from .command_view import CommandView
 from ..k8s.clone import clone_manifest
-from ..k8s.disable import previous_bounds
+from ..k8s.disable import DISABLED_ANNOTATION, previous_bounds
 from .disable_settings import DisableSelector
 from ..k8s import gateway as gateway_api
 from ..k8s.timing import name_of, timings
@@ -3476,17 +3476,23 @@ class ClusterWorkspace(QMainWindow):
         def run(call, verb, *args):
             self._run(call, lambda _: self._saved(kind, row.name, verb), *args)
 
+        selector = DisableSelector(self.label_settings.store)
+        key, value = selector.key, selector.value
         if action == "disable":
-            selector = DisableSelector(self.label_settings.store)
-            key, value = selector.key, selector.value
             extra = " and scales it to 0 replicas" if kind == "Deployment" else ""
             if confirmed(f"Disable {kind}", f"Disable {kind} {name}?\n\nThis adds the node selector {key}={value}{extra}, "
                          "so its pods stop. A node that has this label would still run them.\n\nEnable… puts the old "
                          "settings back. A GitOps tool or Helm upgrade may undo this."):
                 run(self.service.disable_workload, "Disabled", kind, row.name, row.namespace, key, value)
         elif action == "enable":
-            if confirmed(f"Enable {kind}", f"Enable {kind} {name}?\n\nThe settings from before Disable are put back."):
-                run(self.service.enable_workload, "Enabled", kind, row.name, row.namespace)
+            if DISABLED_ANNOTATION in ((row.raw.get("metadata") or {}).get("annotations") or {}):
+                note = "The settings from before Disable are put back."
+            else:
+                note = f"No saved settings, so this only removes the node selector {key}={value}."
+                if kind == "Deployment" and (row.raw.get("spec") or {}).get("replicas") == 0:
+                    note += " It also scales to 1 replica."
+            if confirmed(f"Enable {kind}", f"Enable {kind} {name}?\n\n{note}"):
+                run(self.service.enable_workload, "Enabled", kind, row.name, row.namespace, key, value)
         elif action == "hpa-replicas":
             spec = row.raw.get("spec") or {}
             bounds = self._ask_bounds(row, spec.get("minReplicas", 1), spec.get("maxReplicas", 1))

@@ -106,7 +106,7 @@ git diff --check
 
 - #379: the metrics source Add/Edit dialog offers Test, metrics-server only and Use the global default. Test uses unsaved values, requires HTTP-auth acknowledgement, discards stale replies and never saves settings.
 
-- Disable / Enable (Deployment, DaemonSet) and HPA Set / Restore min/max: patches are built in `k8s/disable.py`, previous values live in the annotations `klotse.io/before-disable` and `klotse.io/previous-replicas`; the node selector is set in Preferences > General (`ui/disable_settings.py`). Disabling a Deployment also scales it to 0, otherwise its rolling update keeps the old pods. Rows send `workload_requested`, never `action_requested` (that means delete for these kinds). Offline tests only.
+- Disable / Enable (Deployment, DaemonSet) and HPA Set / Restore min/max: patches are built in `k8s/disable.py`, previous values live in the annotations `klotse.io/before-disable` and `klotse.io/previous-replicas`; the node selector is set in Preferences > General (`ui/disable_settings.py`). An object that already has that selector counts as disabled; without the annotation Enable removes the selector (a Deployment at 0 goes to 1). Disabling a Deployment also scales it to 0, otherwise its rolling update keeps the old pods. Rows send `workload_requested`, never `action_requested` (that means delete for these kinds). Offline tests only.
 
 ## graphify
 
