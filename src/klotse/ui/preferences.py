@@ -5,6 +5,7 @@ from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
+from ..k8s.disable import check_selector
 from .plugins_panel import PluginsPanel
 from .settings_store import default_store
 from .terminal_settings import TerminalPanel
@@ -114,7 +115,7 @@ class PreferencesDialog(QDialog):
     """Application preferences. Accepting only validates; the caller saves/applies `chosen_kubeconfig()`."""
 
     def __init__(self, kubeconfig, config_folder, parent=None, terminal=None, plugins=None, themes=None, fonts=None, debug=None, forward=None, query=None,
-                 proxy=None, metrics=None, metrics_test=None, metrics_discover=None, confirm_kubeconfig=None):
+                 proxy=None, metrics=None, metrics_test=None, metrics_discover=None, confirm_kubeconfig=None, disable=None):
         super().__init__(parent)
         self.debug = debug
         # asked before any page is written: changing the kubeconfig closes the open clusters (#502)
@@ -203,6 +204,20 @@ class PreferencesDialog(QDialog):
             self.query_autocomplete_box.setChecked(query.autocomplete)
             self.query_autocomplete_box.setToolTip("Off by default. A large Prometheus or VictoriaMetrics can have a very long list of names.")
             form.addRow("Metrics query", self.query_autocomplete_box)
+        self.disable_selector = disable
+        if disable is not None:
+            self.disable_key = QLineEdit(disable.key)
+            self.disable_key.setAccessibleName("Disable node selector key")
+            self.disable_value = QLineEdit(disable.value)
+            self.disable_value.setAccessibleName("Disable node selector value")
+            holder = QWidget()
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(self.disable_key, 2)
+            row.addWidget(QLabel("="))
+            row.addWidget(self.disable_value, 1)
+            holder.setToolTip("Disable… on a Deployment or DaemonSet adds this node selector. No node should have this label.")
+            form.addRow("Disable selector", holder)
         self.open_button = QPushButton("Open config folder")
         self.open_button.setToolTip("Show Klotse's settings file in Explorer / Finder / the file manager (debug)")
         self.open_button.clicked.connect(self._open_folder)
@@ -377,6 +392,10 @@ class PreferencesDialog(QDialog):
         if self.proxy_settings is not None:
             pages.append(("Proxy", lambda: type(self.proxy_settings).check(self.proxy_url.text()),
                           lambda: self.proxy_settings.set(self.proxy_url.text(), self.no_proxy_edit.text())))
+        if self.disable_selector is not None:
+            pages.append(("Disable selector",
+                          lambda: check_selector(self.disable_key.text().strip(), self.disable_value.text().strip()),
+                          lambda: self.disable_selector.set(self.disable_key.text(), self.disable_value.text())))
         if self.timing_box is not None:
             pages.append(("Debug", None, lambda: self.debug.set_timings(self.timing_box.isChecked())))
         if self.forward_tls_box is not None:

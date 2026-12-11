@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QComp
 
 from ..k8s import workload_navigation
 from ..k8s.clone import COPYABLE
+from ..k8s.disable import DISABLEABLE, DISABLED_ANNOTATION, previous_bounds
 from ..k8s.resources import DELETABLE_KINDS
 from ..k8s.timing import timings
 from .wording import counted, plural_label
@@ -126,6 +127,8 @@ class ResourceTable(QWidget):
     edit_requested = Signal(str, object)  # kind, row dataclass
     scale_requested = Signal(str, object)
     restart_requested = Signal(str, object)
+    # not action_requested: for DaemonSets and autoscalers every action there means delete
+    workload_requested = Signal(str, str, object)  # disable/enable/hpa-replicas/hpa-restore, kind, row
     history_requested = Signal(str, object)  # a Deployment's rollout history / undo
     refresh_requested = Signal()  # right-click > Refresh
     permissions_requested = Signal()  # actionable permission refusal state
@@ -1080,6 +1083,17 @@ class ResourceTable(QWidget):
             add("scale", "Scale…", lambda: self.scale_requested.emit(self.kind, row), primary=True, permission="scale")
         if self.kind in RESTARTABLE:
             add("restart", "Restart…", lambda: self.restart_requested.emit(self.kind, row), primary=True, permission="restart")
+        if self.kind in DISABLEABLE:
+            disabled = DISABLED_ANNOTATION in (((getattr(row, "raw", None) or {}).get("metadata") or {}).get("annotations") or {})
+            key, title = ("enable", "Enable…") if disabled else ("disable", "Disable…")
+            add("disable", title, lambda a=key: self.workload_requested.emit(a, self.kind, row), permission="disable")
+        if self.kind == "HorizontalPodAutoscaler":
+            add("hpa-replicas", "Set min/max replicas…", lambda: self.workload_requested.emit("hpa-replicas", self.kind, row),
+                primary=True, permission="hpa-replicas")
+            previous = previous_bounds(getattr(row, "raw", None) or {})
+            if previous:
+                add("hpa-restore", f"Restore previous min/max ({previous[0]}–{previous[1]})…",
+                    lambda: self.workload_requested.emit("hpa-restore", self.kind, row), permission="hpa-replicas")
         if self.kind in LOG_SOURCES:
             add("multi-logs", "Logs of all pods…", lambda: self.multi_logs_requested.emit(self.kind, row),
                 primary=self.kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob"))
@@ -1252,12 +1266,17 @@ class ResourceTable(QWidget):
                 add_shared("metrics-query")
             if self.kind in LOG_SOURCES:
                 add_shared("multi-logs")
-            if self.kind in SCALABLE or self.kind in RESTARTABLE or self.kind == "CronJob":
+            if self.kind in SCALABLE or self.kind in RESTARTABLE or self.kind in ("CronJob", "HorizontalPodAutoscaler"):
                 section()
             if self.kind in SCALABLE:
                 add_shared("scale")
             if self.kind in RESTARTABLE:
                 add_shared("restart")
+            if self.kind in DISABLEABLE:
+                add_shared("disable")
+            if self.kind == "HorizontalPodAutoscaler":
+                add_shared("hpa-replicas")
+                add_shared("hpa-restore")
             if self.kind == "CronJob":
                 add_shared("cronjob-run")
                 add_shared("cronjob-suspend")
